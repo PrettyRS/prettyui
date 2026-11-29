@@ -64,6 +64,7 @@ This version of PrettyUI contains changes from multiple community developers, a 
 - [CJ Fritz](https://github.com/cjfritz9)
 - [Keensta](https://github.com/keensta)
 - [TheJoshJ](https://github.com/TheJoshJ)
+- [Stitch-P](https://github.com/Stitch-P) (testing and feedback)
 
 ## 1.3.0 2026-11-19 {#v1-3-0}
 
