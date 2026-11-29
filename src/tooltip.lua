@@ -12,7 +12,7 @@ local OFFSET = 6
 local CURSOR_OFFSET = 12
 local DEFAULT_MAX_WIDTH = 240
 local FALLBACK_LINE_HEIGHT = 18
-local TEXT_COLOUR = 0xFFFFFFFF
+local TEXT_COLOUR = 0xE3D7CFFF
 local HOOK_ID = "prettyui_tooltip"
 local contexts = setmetatable({}, { __mode = "k" })
 
@@ -28,8 +28,9 @@ local function normalize(value)
     return { text = tostring(value or "") }
 end
 
+local TAB_GAP = 2
 local function measure(text, options)
-    local font = config.Font.MUSEO_SANS_15PT_REGULAR
+    local font = config.Font.MUSEO_SANS_11PT_REGULAR_MULTILINE
     local maxWidth = options.maxWidth or DEFAULT_MAX_WIDTH
     local width = options.width
     if width == nil then
@@ -278,8 +279,9 @@ local function buildParts(self)
     parts.label:SetPos(PADDING_X, PADDING_Y)
     parts.label:SetSize(-PADDING_X * 2, -PADDING_Y * 2, 1.0, 1.0)
     parts.label.content = tostring(self.options.text or "")
-    parts.label.font = id.Font.MUSEO_SANS_15PT_REGULAR
+    parts.label.font = id.Font.MUSEO_SANS_11PT_REGULAR_MULTILINE
     parts.label.rgba = TEXT_COLOUR
+    if self.options._nisTab then parts.label.isShadowed = true end
     parts.label.maxLines = 0
     parts.label.clickthrough = true
     self._parts = parts
@@ -353,7 +355,9 @@ local function buildTooltip(target, parent, value, hoverHandlers)
         end
         if hoverHandlers and hoverHandlers.onMouseOver then
             hoverHandlers.onMouseOver(self)
-        else
+        elseif
+            not options._nisTab or (not target.hidden and target.enabled ~= false and not WorldMap.isSuspended())
+        then
             self:Show()
         end
         return true
@@ -415,6 +419,13 @@ local function placementAnchor(self)
     return targetX, targetY, targetWidth, targetHeight, OFFSET
 end
 
+local function tabPosition(x, y, width, height, tipWidth, tipHeight, margin)
+    x = x + math.floor((width - tipWidth) / 2)
+    local above = y - tipHeight - TAB_GAP
+    if above >= margin then return x, above end
+    return x, y + height + TAB_GAP
+end
+
 function Tooltip:Show()
     if
         self.target == nil
@@ -429,16 +440,19 @@ function Tooltip:Show()
     local parentHeight = self.parent and (self.parent.height or 0) or 0
     local margin = self.options.boundsMargin or OFFSET
     local x, y
-    for _, placement in ipairs(placementOrder(self.options.placement, self.options.placementFallback)) do
-        local candidateX, candidateY =
-            placedPosition(placement, targetX, targetY, targetWidth, targetHeight, self.width, self.height, offset)
-        x, y = candidateX, candidateY
-        if
-            parentWidth <= 0
-            or parentHeight <= 0
-            or fitsParent(x, y, self.width, self.height, parentWidth, parentHeight, margin)
-        then
-            break
+    if self.options._nisTab then
+        x, y = tabPosition(targetX, targetY, targetWidth, targetHeight, self.width, self.height, margin)
+    else
+        for _, placement in ipairs(placementOrder(self.options.placement, self.options.placementFallback)) do
+            x, y =
+                placedPosition(placement, targetX, targetY, targetWidth, targetHeight, self.width, self.height, offset)
+            if
+                parentWidth <= 0
+                or parentHeight <= 0
+                or fitsParent(x, y, self.width, self.height, parentWidth, parentHeight, margin)
+            then
+                break
+            end
         end
     end
     x = self.options.x or x
@@ -452,6 +466,11 @@ function Tooltip:Show()
     self._parts.root:SetPos(x, y)
     Components.setHidden(self._parts.root, false)
     self._parts.root:MoveToFront()
+end
+
+function Tooltip:_RefreshIfVisible()
+    local parts = self._parts
+    if parts and ui.Interfaces:GetInterface(self.interfaceID) and not parts.root.hidden then self:Show() end
 end
 
 function Tooltip:SetText(text)

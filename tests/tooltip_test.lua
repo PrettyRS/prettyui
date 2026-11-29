@@ -66,8 +66,11 @@ ui = {
     },
 }
 
+local function tabMouse(target, hook)
+    return assert(target.subscriptions[tostring(hook) .. ":prettyui_tooltip"])(target, 10, 10)
+end
 id = {
-    Font = { MUSEO_SANS_15PT_REGULAR = 1 },
+    Font = { MUSEO_SANS_15PT_REGULAR = 1, MUSEO_SANS_11PT_REGULAR_MULTILINE = 2 },
 }
 
 local font = {
@@ -75,8 +78,13 @@ local font = {
     GetStringWidth = function(_, text) return #text * 5 end,
     GetStringHeightAndLineCount = function() return 18 end,
 }
+local tabFont = {
+    baseline = 14,
+    GetStringWidth = function(_, text) return #text * 4 end,
+    GetStringHeightAndLineCount = function() return 16 end,
+}
 config = {
-    Font = { MUSEO_SANS_15PT_REGULAR = font },
+    Font = { MUSEO_SANS_15PT_REGULAR = font, MUSEO_SANS_11PT_REGULAR_MULTILINE = tabFont },
 }
 
 package.loaded["src/core/sprites"] = {
@@ -102,21 +110,21 @@ target.height = 20
 target.clickthrough = true
 
 local tooltip = Tooltip.attach(target, parent, "Hi")
-expect(tooltip.width, 26, "initial text is measured")
+expect(tooltip.width, 24, "initial text is measured")
 expect(tooltip._parts, nil, "tooltip builds nothing until shown")
 
 expect(tooltip:SetText("A longer tooltip"), true, "tooltip text can be updated")
-expect(tooltip.width, 96, "updated text is remeasured")
+expect(tooltip.width, 80, "updated text is remeasured")
 expect(tooltip._parts, nil, "updating a hidden tooltip keeps it unbuilt")
 
 tooltip:Show()
 expect(tooltip._parts.label.content, "A longer tooltip", "the label is built with the latest text")
-expect(tooltip._parts.root.width, 96, "the tooltip root is built at the latest size")
+expect(tooltip._parts.root.width, 80, "the tooltip root is built at the latest size")
 expect(tooltip._parts.root.hidden, false, "showing builds a visible tooltip")
 expect(tooltip._parts.root.x, 66, "tooltip uses the target placement")
 local frontCount = tooltip._parts.root.frontCount
 expect(tooltip:SetText("Small"), true, "a visible tooltip can be updated")
-expect(tooltip.width, 41, "a visible tooltip is remeasured")
+expect(tooltip.width, 36, "a visible tooltip is remeasured")
 expect(tooltip._parts.root.x, 66, "a visible tooltip is repositioned")
 expect(tooltip._parts.root.frontCount, frontCount + 1, "a visible tooltip remains in front")
 
@@ -138,6 +146,37 @@ tooltip.options.placement = "above"
 tooltip.options.placementFallback = false
 tooltip:Show()
 expect(tooltip._parts.root.y, 6, "repeated show observes changed placement without fallback")
+expect(tooltip._parts.label.font, id.Font.MUSEO_SANS_11PT_REGULAR_MULTILINE, "ordinary tooltip uses the tab font")
+expect(tooltip._parts.label.rgba, 0xE3D7CFFF, "ordinary tooltip uses the native tab text colour")
+
+local tabTarget = component()
+tabTarget.x, tabTarget.y, tabTarget.width, tabTarget.height = 20, 55, 40, 20
+local tabTooltip = Tooltip.attach(tabTarget, parent, { text = "NIS tab", _nisTab = true })
+local idleChildren = #parent.children
+tabTooltip:_RefreshIfVisible()
+expect(tabTooltip._parts, nil, "refresh does not allocate an unhovered tab tooltip")
+expect(#parent.children, idleChildren, "idle refresh adds no tooltip components")
+expect(tabTooltip.width, 44, "tab tooltip width uses its compact font")
+expect(tabTooltip.height, 26, "tab tooltip height uses its compact font")
+tabTooltip:Show()
+expect(tabTooltip._parts.label.font, id.Font.MUSEO_SANS_11PT_REGULAR_MULTILINE, "tab uses the native desktop font")
+expect(tabTooltip._parts.label.rgba, 0xE3D7CFFF, "tab uses the native text colour")
+expect(tabTooltip._parts.label.isShadowed, true, "tab text casts the native shadow")
+expect(tabTooltip._parts.root.x, 18, "tab tooltip is centered on its target")
+expect(tabTooltip._parts.root.y, 27, "tab tooltip prefers above the target")
+local tabRoot = tabTooltip._parts.root
+local moves = tabRoot.frontCount
+tabTooltip:_RefreshIfVisible()
+expect(tabTooltip._parts.root, tabRoot, "visible refresh reuses the tooltip root")
+expect(tabRoot.frontCount, moves + 1, "visible refresh raises the tooltip")
+tabTooltip:Hide()
+tabTooltip:_RefreshIfVisible()
+expect(tabTooltip._parts, nil, "refresh after leave keeps the tab tooltip unallocated")
+expect(tabMouse(tabTarget, ui.Hook.ONMOUSEOVER), true, "tab mouseover is handled")
+expect(tabTooltip._parts.root.hidden, false, "tab tooltip appears on mouseover without a logic tick")
+tabMouse(tabTarget, ui.Hook.ONMOUSELEAVE)
+expect(tabTooltip._parts, nil, "leaving releases the tab tooltip")
+tabTooltip:Destroy()
 
 tooltip:Destroy()
 expect(tooltip:SetText("Ignored"), false, "destroyed tooltips reject updates")

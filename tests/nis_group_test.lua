@@ -63,26 +63,80 @@ run("tab selection rebuilds only the selected page and retains pressed input", f
     assert(not target.root.hidden and not target.dragLayer.enabled, "locked tabs still select, not drag")
 end)
 
-run("group size limits apply to every member and disappear on undock", function(f)
-    local source = f:panel({ maxWidth = 340 })
-    local target = f:panel({ x = 500, width = 300, height = 260, minWidth = 280 })
+run("PrettyUI-only grouped tab selection keeps the hovered tooltip above the page", function(f)
+    local source = f:panel({ tabText = "Magic" })
+    local target = f:panel({ x = 500, width = 300, height = 260, tabText = "Settings" })
     assert(source:DockTo(target))
-    target:SetSize(700, 280)
-    f.expect(source.root.width, 340, "inactive member maximum constrains group")
-    f:resize(source, "w", 200, 0)
-    f.expect(target.root.width, 280, "inactive member minimum constrains resize")
-    rect(source.root, target.root.x, target.root.y, target.root.width, target.root.height)
-    source:Undock()
-    source:SetSize(200, 200)
-    target:SetSize(400, 200)
-    assert(source.root.width == 200 and target.root.width == 400)
+    local view = source._nisTabs
+    local selected = view.tabs[2].tooltipAttachment
+    local hovered = view.tabs[1].tooltipAttachment
+    f.expect(selected._parts, nil, "unhovered grouped tab allocates no tooltip")
+    f.expect(hovered._parts, nil, "grouped tab tooltip is lazy")
+    local hit = view.tabs[1].hit
+    assert(hit.namedSubscriptions[ui.Hook.ONMOUSEOVER].prettyui_tooltip(hit, 10, 10))
+    local parts = assert(hovered._parts)
+    local root = parts.root
+    f.expect(parts.label.font, id.Font.MUSEO_SANS_11PT_REGULAR_MULTILINE, "group tab uses native desktop font")
+    f.expect(root.width, #target.tabText * 6 + 16, "group tab measures compact font")
+    f.expect(root.x, hit.x + (hit.width - root.width) / 2, "group tab tooltip centers above input")
+    f.expect(root.y, hit.y - root.height - 2, "group tab tooltip sits above its tab")
+    f.fire(hit, ui.Hook.ONCLICK, 10, 10)
+    assert(target._nisGroup.active == target and not target.root.hidden, "hovered tab selects the target page")
+    f.expect(hovered._parts.root, root, "selection reuses the visible grouped tooltip")
+    f.expect(root.hidden, false, "group tooltip remains visible after page selection")
+    f.expect(root.x, hit.x + (hit.width - root.width) / 2, "group tooltip remains centered")
+    f.expect(root.y, hit.y - root.height - 2, "group tooltip remains above the tab")
+    -- Transparent drag and resize inputs may sit above the last painted layer.
+    local order = {}
+    for index, child in ipairs(f.parent.renderChildren) do
+        order[child] = index
+    end
+    assert(
+        order[root] > order[target.root] and order[root] > order[view.root],
+        "tooltip paints above both the selected page and its tab strip"
+    )
+    f.expect(selected._parts, nil, "switching pages does not create an unhovered tab tooltip")
+    local childCount = #f.parent.children
+    f:emit("Logic")
+    f:emit("Draw")
+    f.expect(#f.parent.children, childCount, "idle grouped selection allocates no hidden tooltip")
+    f.expect(selected._parts, nil, "unhovered grouped tab stays unbuilt")
 end)
 
-run("invalid docking leaves both panels usable", function(f)
+run("group host bounds ignore conflicting member limits and detach restores them", function(f)
+    local source = f:panel({ maxWidth = 220, minHeight = 420 })
+    local target = f:panel({ x = 500, width = 460, height = 260, minWidth = 430, maxHeight = 300 })
+    assert(source:DockTo(target))
+    rect(source.root, 500, 100, 460, 260)
+    source:SetSize(600, 150)
+    rect(target.root, 400, 100, 600, 150)
+    f:resize(source, "w", 450, 0)
+    f.expect(target.root.width, 150, "group resize ignores the inactive member minimum")
+    f:resize(source, "s", 0, 260)
+    rect(source.root, target.root.x, target.root.y, 150, 410)
+    source:Undock()
+    rect(source.root, 850, 100, 150, 420)
+    rect(target.root, 570, 100, 430, 300)
+    f:begin(source)
+    f:move(source, 200, 130)
+    f:release(source)
+    assert(source.root.x + source.root.width < target.root.x, "standalone drag clears the survivor")
+    f:resize(source, "w", -200, 0)
+    f:resize(target, "w", 200, 0)
+    f.expect(source.root.width, 220, "standalone interactive resize respects its maximum")
+    f.expect(target.root.width, 430, "standalone interactive resize respects its minimum")
+    source:SetSize(999, 1)
+    target:SetSize(1, 999)
+    assert(source.root.width == 220 and source.root.height == 420)
+    assert(target.root.width == 430 and target.root.height == 300)
+end)
+
+run("only unavailable or locked panels reject docking", function(f)
     local source, target = pair(f, { maxWidth = 299 })
-    assert(not source:DockTo(target), "target exceeds source limits")
-    rect(target.root, 500, 100, 300, 260)
-    assert(not source.root.hidden)
+    assert(source:DockTo(target), "source size limits do not reject the host")
+    rect(source.root, 500, 100, 300, 260)
+    source:Undock()
+    assert(source.root.width == 299 and not source.root.hidden)
     source:Destroy()
     source = f:panel()
     f:lock(true)
@@ -90,6 +144,62 @@ run("invalid docking leaves both panels usable", function(f)
     f:lock(false)
     target:Hide()
     assert(not source:DockTo(target), "hidden targets cannot accept docking")
+end)
+
+run("hover and release dock on a host shorter than the member minimum", function(f)
+    local source = f:panel({ maxWidth = 200, minHeight = 420 })
+    local target = f:panel({ x = 500, width = 320, height = 21, minWidth = 310 })
+    f:begin(source)
+    f:move(source, 650, 120)
+    assert(source.root.hidden and not target._nisTabs.root.hidden, "short host offers a dock preview")
+    f:release(source)
+    assert(source._nisGroup == target._nisGroup and source._nisGroup.active == source)
+    rect(source.root, 500, 100, 320, 21)
+    for _, height in ipairs({ 21, 35 }) do
+        source:SetSize(320, height)
+        local root, tabs = source.root, source._nisTabs
+        f.expect(root.height, height, "short stack retains requested height")
+        assert(tabs.root.y + tabs.root.height <= root.y + root.height, "tab band stays within the host")
+        for _, tab in ipairs(tabs.tabs) do
+            if tab.hit then
+                assert(tab.hit.y + tab.hit.height <= root.y + root.height, "tab input stays within the host")
+            end
+        end
+        assert(source.surface.background.height >= 0 and source.surface.container.height >= 0)
+        assert(source.surface.left.height >= 0 and source.surface.bottomLeft.height >= 0)
+    end
+    source:Undock()
+    assert(source.root.width == 200 and source.root.height == 420)
+    assert(target.root.width == 320 and target.root.height == 35)
+end)
+
+run("API docking merges groups whose members have incompatible limits", function(f)
+    local first = f:panel({ maxWidth = 220, minHeight = 420 })
+    local host = f:panel({ x = 500, width = 460, height = 260, minWidth = 430 })
+    local second = f:panel({ maxHeight = 100 })
+    local secondHost = f:panel({ x = 200, width = 450, height = 240, minWidth = 420 })
+    assert(first:DockTo(host) and second:DockTo(secondHost))
+    assert(second:DockTo(first))
+    local group = second._nisGroup
+    assert(group == first._nisGroup and group == host._nisGroup and group == secondHost._nisGroup)
+    assert(group.active == second and #group.members == 4)
+    for _, member in ipairs(group.members) do
+        rect(member.root, 500, 100, 460, 260)
+    end
+end)
+
+run("dragging an undersized grouped tab out restores standalone limits before placement", function(f)
+    local source = f:panel({ id = "source", maxWidth = 220, minHeight = 420 })
+    local target = f:panel({ id = "target", x = 500, width = 460, height = 260, minWidth = 430 })
+    assert(source:DockTo(target))
+    local tab = source._nisTabs.tabs[2].hit
+    dragTab(f, tab, 200, 500)
+    assert(source._nisGroup == nil and source.root.width == 220 and source.root.height == 420)
+    f.fire(tab, ui.Hook.ONRELEASE)
+    assert(source._nisGroup == nil and target._nisGroup == nil)
+    f.expect(f:saved("source").width, 220, "released tab saves a standalone width")
+    f.expect(f:saved("source").height, 420, "released tab saves a standalone height")
+    f.expect(f:saved("target").group, nil, "remaining tab becomes standalone")
 end)
 
 for _, finish in ipairs({ "release", "escape", "focus", "lock" }) do
@@ -217,11 +327,25 @@ run("locked activation appends to the existing group and persists its selection"
     assert(group.members[1] == target and group.members[2] == peer and group.members[3] == source)
 end)
 
+run("locked activation and resume ignore conflicting member limits", function(f)
+    local source = f:panel({ active = false, maxWidth = 220, minHeight = 420 })
+    local target = f:panel({ width = 460, height = 260, minWidth = 430, maxHeight = 300 })
+    f:lock(true)
+    source:Show()
+    assert(source._nisGroup == target._nisGroup and source._nisGroup.active == source)
+    rect(source.root, 100, 100, 460, 260)
+    f:lock(false)
+    source:Hide()
+    source:Show()
+    assert(source._nisGroup == target._nisGroup and source._nisGroup.active == source)
+    rect(source.root, 100, 100, 460, 260)
+end)
+
 run("activation chooses greatest eligible overlap with deterministic ties", function(f)
     local smaller = f:panel({ x = 200 })
     local larger = f:panel({ x = 160 })
     local tied = f:panel({ x = 160 })
-    local incompatible = f:panel({ width = 400 })
+    local incompatible = f:panel({ x = 500, width = 400 })
     local source = f:panel({ active = false, maxWidth = 300 })
     source:Show()
     assert(source._nisGroup == tied._nisGroup, "equal areas prefer the latest registered panel")
@@ -229,7 +353,7 @@ run("activation chooses greatest eligible overlap with deterministic ties", func
     rect(source.root, 160, 100, 300, 200)
 end)
 
-run("activation ignores hidden, differently mounted and size-incompatible targets", function(f)
+run("activation excludes hidden and differently mounted targets, not incompatible sizes", function(f)
     local hidden = f:panel({ active = false })
     local incompatible = f:panel({ width = 400 })
     local parent = f.parent
@@ -239,9 +363,9 @@ run("activation ignores hidden, differently mounted and size-incompatible target
     f.parent = parent
     local source = f:panel({ active = false, maxWidth = 300 })
     source:Show()
-    assert(source._nisGroup == nil and source.content ~= nil and not source.root.hidden)
-    assert(hidden._nisGroup == nil and incompatible._nisGroup == nil and other._nisGroup == nil)
-    rect(source.root, 100, 100, 300, 200)
+    assert(source._nisGroup == incompatible._nisGroup and source._nisGroup.active == source)
+    assert(hidden._nisGroup == nil and other._nisGroup == nil)
+    rect(source.root, 100, 100, 400, 200)
 end)
 
 run("restored membership takes precedence over a newly overlapping standalone panel", function(f)
