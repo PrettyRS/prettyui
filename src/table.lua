@@ -39,6 +39,7 @@ Table.__index = Table
                     Click cycles ascending > descending > off (back to the original order).
         sortValue - optional function(rowData) value to sort by instead of rowData[key]
         draggable - True lets the user drag this columns header to a new position (default false)
+                    Columns without it can't be picked up, but still shift when others are dropped around them.
         keepFirst - True on the first column keeps it first, it can't be dragged and nothing can be dropped in front of it.
 ]]
 
@@ -788,68 +789,45 @@ end
 
 -- Which gap (1 = before the first column, #columns + 1 = after the last) the mouse is nearest.
 function Table:_GapAt(mouseX)
-    local currentX = 0
+    local gap, currentX = #self.columns + 1, 0
 
     for i, colWidth in ipairs(self.columnWidths) do
-        if mouseX < currentX + colWidth / 2 then return i end
+        if mouseX < currentX + colWidth / 2 then
+            gap = i
+            break
+        end
 
         currentX = currentX + colWidth
     end
 
-    return #self.columns + 1
+    -- Nothing can be dropped in front of a keepFirst column
+    if self.columns[1].keepFirst == true then gap = math.max(gap, 2) end
+
+    return gap
 end
 
---[[
-    Returns the new column order for dropping the column at sourceIndex into gap, or nil if nothing changes.
-    Only draggable columns move. Non-draggable (and keepFirst) columns stay pinned to their index, the
-    draggable ones are reordered around them.
+--[[ 
+    New column order for dropping the column at sourceIndex into gap, or nil if nothing changes.
+    Columns that aren't draggable can't be picked up, but shift along like any other.
 ]]
 function Table:_MovedOrder(sourceIndex, gap)
-    local columns = self.columns
-    local source = columns[sourceIndex]
+    local source = self.columns[sourceIndex]
 
     if source == nil or not isDraggable(source) then return nil end
 
-    local movable, before = {}, 0
+    -- Dropping right before or right after itself changes nothing
+    if gap == sourceIndex or gap == sourceIndex + 1 then return nil end
 
-    for i, col in ipairs(columns) do
-        if i ~= sourceIndex and isDraggable(col) then
-            movable[#movable + 1] = col
-            if i < gap then before = before + 1 end
-        end
+    local order = {}
+
+    for i, col in ipairs(self.columns) do
+        order[i] = col
     end
 
-    table.insert(movable, before + 1, source)
-
-    local order, nextMovable = {}, 0
-
-    for i, col in ipairs(columns) do
-        if isDraggable(col) then
-            nextMovable = nextMovable + 1
-            order[i] = movable[nextMovable]
-        else
-            order[i] = col
-        end
-    end
-
-    if order[sourceIndex] == source then return nil end
+    table.remove(order, sourceIndex)
+    table.insert(order, gap > sourceIndex and gap - 1 or gap, source)
 
     return order
-end
-
--- Where the dragged column will actually land
-function Table:_DropLineX(order, col)
-    for position, other in ipairs(order) do
-        if other == col then
-            if position == 1 then return 0 end
-
-            local previous = self:_ColumnIndex(order[position - 1])
-
-            return self:_ColumnLeft(previous) + self.columnWidths[previous]
-        end
-    end
-
-    return 0
 end
 
 function Table:_ShowDragGhost(col)
@@ -899,7 +877,8 @@ function Table:_UpdateDragGhost(mouseX)
     drag.layer:SetPos(ghostX, 0)
     drag.layer:MoveToFront()
 
-    local order = self:_MovedOrder(self:_ColumnIndex(press.col), self:_GapAt(mouseX))
+    local gap = self:_GapAt(mouseX)
+    local order = self:_MovedOrder(self:_ColumnIndex(press.col), gap)
 
     self.dropOrder = order
 
@@ -908,7 +887,7 @@ function Table:_UpdateDragGhost(mouseX)
         return
     end
 
-    local lineX = self:_DropLineX(order, press.col) - math.floor(DROP_LINE_WIDTH / 2)
+    local lineX = self:_ColumnLeft(gap) - math.floor(DROP_LINE_WIDTH / 2)
 
     drag.line:SetPos(math.max(0, math.min(self.rowWidth - DROP_LINE_WIDTH, lineX)), 0)
     Components.setHidden(drag.line, false)

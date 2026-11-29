@@ -43,11 +43,13 @@ local bossTable = window:AddTable({
     emptyText = "No Boss Data to Display",
     stretch = true,
     rows = rows,
+    sortKey = "bossLevel",
+    sortDirection = "desc",
     columns = {
-        { key = "bossName", label = "Boss Name", width = 150 },
-        { key = "bossLevel", label = "Boss Level", width = 60 },
-        { key = "bossHealth", label = "Boss Health Total", width = 150, stretch = false },
-        { key = "bossLoc", label = "Boss Location", width = 200 },
+        { key = "bossName", label = "Boss Name", width = 150, keepFirst = true },
+        { key = "bossLevel", label = "Boss Level", width = 60, sortable = true, draggable = true},
+        { key = "bossHealth", label = "Boss Health Total", width = 150, stretch = false, sortable = true, draggable = true},
+        { key = "bossLoc", label = "Boss Location", width = 200, draggable = true},
         { label = "Teleport", width = 150, stretch = false,  
             render = function(cell, rowData, cellWidth, cellHeight)
                 return prettyui.SimpleButton.new(cell, "Teleport", function() 
@@ -106,6 +108,21 @@ local bossTable = window:AddTable({
     - rowEven = 0x181510FF
     - text = 0xE7D7B0FF
     - empty = 0xC9BEA4FF
+    - dragGhost = 0x3A3024CC
+    - dragGhostText = 0xF2C66DCC
+    - dropLine = 0xF2C66DFF
+
+`sortKey`
+: Column key to start the table sorted by (selected column must be sortable)
+
+`sortDirection`
+: "asc" or "desc" (default "asc when sortKey is set)
+
+`onSort`
+: optional function(table, key, direction) called when sort changes
+
+`onColumnsChanged`
+: optional function(table, columns) called after the user drags a column
 
 `X`, `Y`
 : Optional layout overrides.
@@ -140,8 +157,26 @@ local bossTable = window:AddTable({
 `render`
 : Optional callback function(cell, rowData, width, height, rowIndex) Allows you to insert custom content (Buttons, Sprites, ItemSlots) into the cell layer. `rowData` contains all the data for that row including all other keys information. 
 
+`sortable`
+: When **True** lets a header be clickable to sort the rows by this column (default false), click cycles ascending > decending > off (Original order)
+
+`sortValue`
+: optional function(rowData) value to sort by instead of rowData[key]
+
+`draggable`
+: When **True** lets the user drag this columns header to a new position (default false)
+
+`keepFirst`
+: When **True** makes the column stick to the first position and does not allow anythign to be sat infront of it (default false)
+
 
 {{% /api-card %}}
+
+{{% note %}}
+
+Use `keepFirst` on the first column only, using it on other columns may have adverse issues.
+
+{{% /note %}}
 
 {{% api-card %}}
 
