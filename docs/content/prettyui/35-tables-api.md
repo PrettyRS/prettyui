@@ -183,12 +183,24 @@ Use `keepFirst` on the first column only, using it on other columns may have adv
 ### Methods
 
 `GetRows()`, `SetRows(rows, keepScroll)`
-: Get or Set the row data. `GetRows` returns the table itself, not a copy. 
+: Get or Set the row data. `GetRows` returns the table itself, not a copy there are the Unsorted rows. 
 `SetRows` replaces all row data with `rows`, passing nil or an empty table displays `emptyText`. The scrollbar will reset to the top unless
 `keepScroll` is set to true, at which point it will stay it was.
 
+`GetSortedRows()`
+: Get the rows in the order currently shown, after any sort. When nothing is sorted it returns the same table as `GetRows()`
+
 `SetColumns(columns)`
 : Replaces the column and rebuilds the whole table. Requires at least one column. Scrollbar is reset back to top.
+
+`GetColumns()`
+: Returns columns in there current order, including any drag changed made by the user. Useful for saving and passing back to SetColumns later.
+
+`SetSort(key, direction)`
+: Sorts by the column with `key`. The column must have `sortable = true`. `direction` can be 'asc' or 'desc' or 'nil' (nil resets to the orginal order)
+
+`GetSort()`
+: Returns the `key` and `direction` of the current sort or 'nil', 'nil' when nothing is sorted.
 
 `SetPos(x, y)`
 : Moves the table. Passing nil for either value keeps its current position on that axis.
