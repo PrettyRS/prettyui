@@ -68,6 +68,14 @@ end
 function DragFeedback.newFinal(parent, root)
     local self = setmetatable({ root = root, interfaceID = parent.interfaceID }, DragFeedback)
     self.active, self.activeParts = createFrame(parent, root, Sprites.FEEDBACK_FINAL_FRAME, 8)
+    self.activeSize = 8
+    return self
+end
+
+function DragFeedback.newPosition(parent, root)
+    local self = setmetatable({ root = root, interfaceID = parent.interfaceID }, DragFeedback)
+    self.active, self.activeParts = createFrame(parent, root, Sprites.FEEDBACK_POSITION_FRAME, 10)
+    self.activeSize = 10
     return self
 end
 
@@ -77,7 +85,7 @@ function DragFeedback:SetTargetRect(x, y, width, height)
         active:SetPos(x, y)
     end
     if active.width ~= width or active.height ~= height then
-        layout(active, self.activeParts, width, height, 8)
+        layout(active, self.activeParts, width, height, self.activeSize or 8)
     end
 end
 
