@@ -220,25 +220,26 @@ automatically when the end user closes a window with the 'X' button.
 ```lua
 local gameArea = ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__GAME_AREA)
 local frame = prettyui.Frame.new(gameArea, {
-    hideTitle = true,
     x = 80,
     y = 80,
     width = 340,
     height = 180,
-    hideCloseButton = true,
     resizable = true,
 })
 
-frame:AddText("This content has no window background or border.")
+local view = prettyui.SimpleView.new(frame.mountPoint, {
+    categoryID = "auto",
+    layout = { startY = 0 },
+})
+frame:Mount(view)
+view:AddTitle("My overlay")
+view:AddSimpleButton("Close", function() frame:Hide() end)
 ```
 
-Use `Frame.new(parent, options)` for a clear overlay with no window artwork.
-Frames use the same content helpers and methods as [windows](#window-api), so
-you can add controls, scroll, resize, show, hide, and destroy them the same way.
-
-Set `title` to add a draggable strip at the top. Use `hideTitle = true` to hide
-the title text but keep that strip. Resizable frames show a silver outline while
-the interface is unlocked. The close button is hidden by default; set
-`hideCloseButton = false` to show it.
+`Frame` is a transparent shell with drag, resize, and UI lock support. Add a
+`SimpleView` or component to `frame.mountPoint` for content. The top 12px is an
+invisible drag handle; set `dragHandleHeight = 0` to disable it. The mount point
+fills the frame. Set `layout = { startY = 0 }` to remove SimpleView's default
+top padding.
 
 {{% /doc-section %}}
