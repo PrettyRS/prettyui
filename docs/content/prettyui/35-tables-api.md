@@ -80,6 +80,9 @@ local bossTable = window:AddTable({
 `stretch`
 : When **true** columns stretch to fill any remaining width. The spare space is shared between stretchable columns in proportion to their starting `width`, so wider columns get more. Defaults to **false**.
 
+`fillWidth`
+: When **true** the table is as wide as the content area of the window, page or container it was added to, and follows that width when it changes. `width` is then ignored. Use it with `stretch = true` so the columns fill the table. Has no effect on a table placed directly in a row container, where the row sets the width. Defaults to **false**.
+
 `rowHeight`
 : Sets the height of each row. Default height is **44**
 
