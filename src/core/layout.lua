@@ -1,3 +1,5 @@
+local Flex = require("src/core/flex")
+
 local Layout = {}
 
 local DEFAULT_PADDING = 14
@@ -108,6 +110,14 @@ local function placeWidth(owner, options, defaults, layout, absolute, width)
     end
 end
 
+-- `grow` shares out spare height, so it only applies to an item that owns its row and its own height.
+local function growWeight(options, absolute)
+    local grow = options.grow
+    if type(grow) ~= "number" or grow <= 0 then return nil end
+    if absolute or options.inline == true or (options.heightAnchor or 0) ~= 0 then return nil end
+    return grow
+end
+
 function Layout.place(owner, value, defaults)
     defaults = defaults or {}
     if owner._flowLayout == nil then Layout.configure(owner) end
@@ -125,6 +135,8 @@ function Layout.place(owner, value, defaults)
     local absolute = placePosition(layout, options, width, height, gap, defaults)
     placeWidth(owner, options, defaults, layout, absolute, width)
     if options.height == nil then options.height = height end
+    options._flowBaseHeight = height
+    options._flowGrow = growWeight(options, absolute)
 
     if options._flowBreakAfter and not absolute then finalizeRow(layout) end
     growContent(owner, options.y + height)
@@ -133,6 +145,8 @@ end
 
 function Layout.manage(owner, component, placement)
     Layout.track(owner, component, placement)
+    -- Applies `grow` while a page is being built.
+    Layout.viewportResized(owner)
 
     -- Component:Destroy() removes the native UI object, but the flow layout also
     -- needs to forget its row. Decorate managed Lua components so callers do not
@@ -166,18 +180,20 @@ local function flowHeight(root, placement)
     return root.height or placement.height or 0
 end
 
-local function setFlowPosition(owner, root, placement, x, y)
-    root:SetPos(x, y, placement.xAnchor or 0, placement.yAnchor or 0)
-    if placement._flowFillWidth then
-        root:SetWidth(-(x + owner._flowLayout.paddingRight), placement.widthAnchor)
+local function setFlowPosition(owner, root, placement, x, y, dry)
+    if not dry then
+        root:SetPos(x, y, placement.xAnchor or 0, placement.yAnchor or 0)
+        if placement._flowFillWidth then
+            root:SetWidth(-(x + owner._flowLayout.paddingRight), placement.widthAnchor)
+        end
     end
     return placement._flowWidth or root.width or placement.width or placement.size or 0
 end
 
-local function reflow(owner)
+-- Runs the flow layout over every managed entry and returns the content bottom. `heightOf` supplies
+-- each entry's height, and `dry` measures without moving anything.
+local function placeEntries(owner, heightOf, dry)
     local layout = owner._flowLayout
-    if layout == nil then return end
-
     layout.nextY = layout.startY
     layout.row = nil
     layout.hasItems = false
@@ -186,7 +202,7 @@ local function reflow(owner)
         local root = componentRoot(entry.component)
         local placement = entry.placement
         if root ~= nil then
-            local height = flowHeight(root, placement)
+            local height = heightOf(root, placement, entry)
             local gap = placement._flowGap or layout.rowGap
 
             if placement._flowAbsolute == true then
@@ -196,7 +212,7 @@ local function reflow(owner)
             elseif placement.inline == true and layout.row ~= nil then
                 local x = placement._flowExplicitX and placement.x or layout.row.nextX
                 local y = layout.row.y + (placement.offsetY or 0)
-                local width = setFlowPosition(owner, root, placement, x, y)
+                local width = setFlowPosition(owner, root, placement, x, y, dry)
                 layout.row.height = math.max(layout.row.height, (placement.offsetY or 0) + height)
                 layout.row.gap = math.max(layout.row.gap, gap)
                 layout.row.nextX = x + math.max(0, width) + (placement.columnGap or layout.columnGap)
@@ -206,7 +222,7 @@ local function reflow(owner)
                 local marginTop = placement._flowMarginTop or 0
                 local x = placement._flowExplicitX and placement.x or layout.paddingLeft
                 local y = layout.nextY + marginTop
-                local width = setFlowPosition(owner, root, placement, x, y)
+                local width = setFlowPosition(owner, root, placement, x, y, dry)
                 layout.row = {
                     y = y,
                     height = height,
@@ -221,10 +237,27 @@ local function reflow(owner)
             end
         end
     end
+    return contentBottom
+end
 
-    if owner.SetContentHeight then
-        owner:SetContentHeight(math.max(layout.minimumContentHeight, contentBottom + layout.paddingBottom))
+local function reflow(owner)
+    local layout = owner._flowLayout
+    if layout == nil or layout.reflowing then return end
+
+    if not Flex.hasGrowers(owner) then
+        local contentBottom = placeEntries(owner, flowHeight, false)
+        if owner.SetContentHeight then
+            owner:SetContentHeight(math.max(layout.minimumContentHeight, contentBottom + layout.paddingBottom))
+        end
+        return
     end
+
+    Flex.column(owner, function(heightOf, dry)
+        local function entryHeight(root, placement, entry)
+            return heightOf and heightOf(entry) or flowHeight(root, placement)
+        end
+        return placeEntries(owner, entryHeight, dry)
+    end)
 end
 
 function Layout.remove(owner, component)
@@ -257,12 +290,26 @@ function Layout.refresh(owner)
     refreshRowBackgrounds(owner)
 end
 
+-- A grower's own height is the minimum it grows from, so a new one has to be remembered.
+local function setBaseHeight(owner, component, height)
+    for _, entry in ipairs(owner._managedFlowEntries or {}) do
+        if entry.component == component then entry.placement._flowBaseHeight = height end
+    end
+end
+
 function Layout.resize(owner, component, height)
     local root = componentRoot(component)
     if root == nil then return end
 
     height = math.max(0, math.floor(height))
+    local layout = owner._flowLayout
+    if layout ~= nil and layout.reflowing then
+        -- A grower reporting the height it was just given: apply it, the reflow in progress places it.
+        root:SetHeight(height)
+        return
+    end
     if height == root.height then return end
+    setBaseHeight(owner, component, height)
     root:SetHeight(height)
 
     reflow(owner)
@@ -305,6 +352,20 @@ function Layout.resizeRect(owner, component, x, y, width, height)
     else
         root:SetHeight(height)
     end
+    reflow(owner)
+    refreshRowBackgrounds(owner)
+end
+
+-- Hosts name the box their content fills, so growers can follow its height.
+function Layout.bindViewport(owner, viewport)
+    owner._flowViewport = viewport
+    viewport.onHeightChanged = function()
+        Layout.viewportResized(owner)
+    end
+end
+
+function Layout.viewportResized(owner)
+    if owner._flowLayout == nil or not Flex.hasGrowers(owner) then return end
     reflow(owner)
     refreshRowBackgrounds(owner)
 end

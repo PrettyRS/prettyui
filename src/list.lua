@@ -276,6 +276,11 @@ function List:SetSize(width, height, widthAnchor, heightAnchor)
     self:SetScrollPosition(self.scrollY)
 end
 
+-- The layout's own setter: SetSize resets the anchors it is not given, this keeps the width as it is.
+function List:_SetFlowHeight(height)
+    self:SetSize(nil, height, self.widthAnchor, 0)
+end
+
 function List:_OnScrollWheel(component, delta)
     local maxScroll = math.max(0, self.contentHeight - self:_ViewportHeight())
     if maxScroll > 0 then

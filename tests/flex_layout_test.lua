@@ -191,4 +191,33 @@ for index, control in ipairs(controls) do
 end
 expect(snapshot.contentHeight, EXPECTED.contentHeight, "existing layout, content height")
 
+-- grow
+local growing = SimpleView.new(parent, { width = 400, height = 400 })
+local top = growing:AddList({ height = 76, grow = 1, entries = { "a" } })
+local button = growing:AddSimpleButton("Middle", noop)
+local bottom = growing:AddList({ height = 96, grow = 1, entries = { "b" } })
+-- fixed: 12 + 76 + 8 + 24 + 8 + 96 + 14 = 238, spare = 162, 81 each
+expect(top.root.height, 157, "first grower takes half the spare height")
+expect(bottom.root.height, 177, "second grower takes the other half")
+expect(button.root.y, 12 + 157 + 8, "items below a grower move down")
+expect(growing.contentHeight, 238, "content height stays the minimum the content needs")
+
+growing:SetSize(400, 500)
+expect(top.root.height, 207, "growers follow the host getting taller")
+growing:SetSize(400, 200)
+expect(top.root.height, 76, "growers return to their minimum when the content overflows")
+expect(bottom.root.height, 96, "second grower returns to its minimum too")
+
+growing:SetSize(400, 400)
+button:Destroy()
+-- the freed 24 + 8 is shared out: spare = 194, 97 each
+expect(top.root.height, 173, "destroying a sibling gives its space to the growers")
+
+local weighted = SimpleView.new(parent, { width = 400, height = 235 })
+local a = weighted:AddList({ height = 40, grow = 2, entries = {} })
+local b = weighted:AddList({ height = 40, grow = 1, entries = {} })
+-- fixed 12 + 40 + 8 + 40 + 14 = 114, spare = 121 -> 80 and 40, remainder 1 to the last
+expect(a.root.height, 120, "weight 2 takes two shares")
+expect(b.root.height, 81, "the rounding pixel goes to the last grower")
+
 print("flex_layout_test: ok")
