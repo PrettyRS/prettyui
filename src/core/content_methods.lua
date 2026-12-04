@@ -77,6 +77,14 @@ local COMPONENTS = {
         paired = false,
     },
     {
+        method = "AddContainer",
+        module = "src/container",
+        optionsIndex = 1,
+        measured = true,
+        fillWidth = true,
+        bindFlow = true,
+    },
+    {
         method = "AddRadioButton",
         module = "src/selection_button",
         export = "RadioButton",

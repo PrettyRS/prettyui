@@ -32,6 +32,7 @@ local PrettyUI = {
     ColourPicker = require("src/colour_picker"),
     ComboBox = require("src/combo_box"),
     CollapseButton = require("src/collapse_button"),
+    Container = require("src/container"),
     Confirm = Confirm,
     Dialog = Dialog,
     Divider = require("src/divider"),

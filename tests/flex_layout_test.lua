@@ -231,4 +231,27 @@ expect(inner.height, 306, "a table on the page fills the page")
 inner:SetSize(nil, 400)
 expect(inner.height, 400, "SetSize on a growing table becomes its new minimum")
 
+-- containers
+local page = SimpleView.new(parent, { width = 400, height = 400 })
+local group = page:AddContainer()
+local first = group:AddSimpleButton("First", noop)
+local second = group:AddSimpleButton("Second", noop)
+local after = page:AddSimpleButton("After", noop)
+local firstRoot = first.root
+expect(second.root.y, 24 + 8, "a container stacks its children with its gap")
+expect(group.root.height, 24 + 8 + 24, "a container is as tall as its content")
+expect(after.root.y, 12 + 56 + 8, "content below a container sits under it")
+
+local filler = page:AddContainer({ grow = 1 })
+local list = filler:AddList({ height = 40, grow = 1, entries = {} })
+-- used so far: 12 + 56 + 8 + 24 + 8 = 108, bottom padding 14 -> the container gets 400 - 122 = 278
+expect(filler.root.height, 278, "a growing container takes the host's spare height")
+expect(list.root.height, 278, "a grower inside it fills the container")
+
+page:SetSize(400, 300)
+expect(filler.root.height, 178, "a grown container shrinks back with its host")
+
+group:Destroy()
+expect(firstRoot.destroyed, true, "destroying a container destroys its children")
+
 print("flex_layout_test: ok")

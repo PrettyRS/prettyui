@@ -52,6 +52,7 @@ function Layout.configure(owner, options, viewport)
         columnGap = options.columnGap or DEFAULT_COLUMN_GAP,
         rowGap = options.rowGap or DEFAULT_ROW_GAP,
         stackBelowPositioned = options.stackBelowPositioned == true,
+        direction = options.direction == "row" and "row" or nil,
         row = nil,
         hasItems = false,
         minimumContentHeight = owner.contentHeight or 0,
