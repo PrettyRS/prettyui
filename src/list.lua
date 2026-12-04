@@ -281,6 +281,10 @@ function List:_SetFlowHeight(height)
     self:SetSize(nil, height, self.widthAnchor, 0)
 end
 
+function List:_SetFlowWidth(width)
+    self:SetSize(width, nil, 0, self.heightAnchor)
+end
+
 function List:_OnScrollWheel(component, delta)
     local maxScroll = math.max(0, self.contentHeight - self:_ViewportHeight())
     if maxScroll > 0 then

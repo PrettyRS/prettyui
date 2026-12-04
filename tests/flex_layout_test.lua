@@ -99,6 +99,7 @@ config = { Cursor = enum, Font = { MUSEO_SANS_15PT_REGULAR = font, CINZEL_13PT_B
 Keyboard = { IsAvailable = function() return false end }
 Event = { Logic = { Subscribe = function() end, Unsubscribe = function() end } }
 
+local Layout = require("src/core/layout")
 local SimpleView = require("src/simple_view")
 
 local COLUMNS = { { key = "a", label = "A", width = 100 } }
@@ -253,5 +254,113 @@ expect(filler.root.height, 178, "a grown container shrinks back with its host")
 
 group:Destroy()
 expect(firstRoot.destroyed, true, "destroying a container destroys its children")
+
+-- rows
+local wide = SimpleView.new(parent, { width = 600, height = 400, layout = { padding = 0, startY = 0 } })
+local row = wide:AddContainer({ direction = "row", grow = 1 })
+local left = row:AddContainer({ width = 250 })
+local right = row:AddContainer({ grow = 1 })
+local leftList = left:AddList({ grow = 1, height = 40, entries = {} })
+local nested = right:AddContainer({ direction = "row" })
+local half = nested:AddContainer({ grow = 1 })
+local otherHalf = nested:AddContainer({ grow = 1 })
+
+expect(left.root.width, 250, "a fixed child of a row keeps its width")
+expect(right.root.x, 250 + 8, "the next child starts after the gap")
+expect(right.root.width, 600 - 250 - 8, "a growing child takes the rest of the width")
+expect(left.root.height, 400, "children of a row are as tall as the row")
+expect(leftList.root.height, 400, "a grower inside a row's child fills it")
+-- right is 342 wide, minus the 8 gap, split in two
+expect(half.root.width, 167, "nested rows split their own width")
+expect(otherHalf.root.width, 167, "nested rows split their own width evenly")
+
+wide:SetSize(200, 400)
+expect(right.root.width, 0, "a row narrower than its fixed children gives growers no extra width")
+
+-- In the client, text re-wraps as soon as its width changes and reports its new height while the row
+-- is still laying itself out. The row has to end up as tall as the re-wrapped content.
+local wrapping = SimpleView.new(parent, { width = 300, height = 400 })
+local wrapRow = wrapping:AddContainer({ direction = "row" })
+local cell = wrapRow:AddContainer({ grow = 1 })
+local label = cell:AddText("Wraps when narrow")
+local setCellWidth = cell._SetFlowWidth
+cell._SetFlowWidth = function(self, width)
+    setCellWidth(self, width)
+    Layout.resize(cell, label, 60)
+end
+wrapping:SetSize(200, 400)
+expect(wrapRow.root.height, 60, "a row follows a child that gets taller while the row is laid out")
+
+local flickers = 0
+local steady = SimpleView.new(parent, { width = 400, height = 400 })
+steady:RegisterWidthTarget({ _OnContentWidthChanged = function() flickers = flickers + 1 end })
+steady:AddList({ height = 40, grow = 1, entries = {} })
+for index = 1, 3 do
+    steady:AddSimpleButton("Button " .. index, noop)
+end
+expect(flickers, 0, "adding below a grower doesn't show and hide the host's scrollbar")
+
+-- The page's scrollbar appears because of the row's own content, while the row is laying itself out.
+local narrowing = SimpleView.new(parent, { width = 400, height = 200 })
+local columns = narrowing:AddContainer({ direction = "row" })
+local tallColumn = columns:AddContainer({ grow = 1 })
+local otherColumn = columns:AddContainer({ grow = 1 })
+tallColumn:AddList({ height = 300, entries = {} })
+expect(
+    otherColumn.root.x + otherColumn.root.width,
+    columns.root.width,
+    "a row keeps its children inside it when the host's scrollbar appears"
+)
+
+-- The second column is exactly as tall as the row made it, so its height never changes.
+local even = SimpleView.new(parent, { width = 600, height = 400 })
+local evenRow = even:AddContainer({ direction = "row" })
+local shrinking = evenRow:AddContainer({ grow = 1 })
+local unchanged = evenRow:AddContainer({ grow = 1 })
+local removable = {}
+for index = 1, 3 do
+    removable[index] = shrinking:AddSimpleButton("Left " .. index, noop)
+    unchanged:AddSimpleButton("Right " .. index, noop)
+end
+removable[3]:Destroy()
+removable[2]:Destroy()
+expect(evenRow.root.height, 24 * 3 + 8 * 2, "a row stays as tall as its tallest column when another shrinks")
+
+-- A section expands, the host's scrollbar appears and text re-wraps taller, all inside one layout pass.
+local rewrapping = SimpleView.new(parent, { width = 400, height = 300 })
+local paragraph = rewrapping:AddText("A long paragraph that wraps")
+local expanding = rewrapping:AddCollapseButton("Section", { expanded = false })
+expanding:AddList({ height = 200, entries = {} })
+local lastGrower = rewrapping:AddList({ height = 100, grow = 1, entries = {} })
+rewrapping:RegisterWidthTarget({
+    _OnContentWidthChanged = function()
+        Layout.resize(rewrapping, paragraph, rewrapping.content.width < 400 and 42 or 24)
+    end,
+})
+expanding:SetExpanded(true)
+expect(
+    rewrapping.contentHeight,
+    lastGrower.root.y + lastGrower.root.height + 14,
+    "the host can scroll to all of its content after a child gets taller mid-layout"
+)
+
+local tabbed = SimpleView.new(parent, { width = 600, height = 400, layout = { padding = 0 } })
+local tabRow = tabbed:AddContainer({ direction = "row" })
+local rowTabs = tabRow:AddTabs({ "One" }, { height = 100 })
+tabRow:AddContainer({ width = 200 })
+expect(rowTabs.root.width, 600 - 200 - 8, "tabs take the width a row has left")
+expect(rowTabs:GetPage(1).contentWidth, 600 - 200 - 8, "a tab page follows the width of its tabs")
+
+local tabColumn = tabbed:AddContainer({ direction = "row" })
+local columnTabs = tabColumn:AddContainer({ grow = 1 }):AddTabs({ "One" }, { height = 100 })
+tabColumn:AddContainer({ width = 200 })
+expect(columnTabs:GetPage(1).contentWidth, 600 - 200 - 8, "a tab page follows the container its tabs are in")
+
+-- A slider places its thumb from its width, so it has to hear about a width the row gives it.
+local sliderRow = tabbed:AddContainer({ direction = "row" })
+local slider = sliderRow:AddSlider({ min = 0, max = 10, value = 10 })
+local thumbAtFullWidth = slider.thumb.x
+sliderRow:AddContainer({ width = 200 })
+expect(slider.thumb.x < thumbAtFullWidth, true, "a slider in a row moves its thumb when the row narrows it")
 
 print("flex_layout_test: ok")

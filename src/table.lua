@@ -250,6 +250,10 @@ function Table:_SetFlowHeight(height)
     self:SetSize(nil, height)
 end
 
+function Table:_SetFlowWidth(width)
+    self:SetSize(width, nil)
+end
+
 function Table:SetStretch(stretch)
     stretch = stretch == true
 

@@ -425,13 +425,27 @@ function Tabs:BindFlow(owner)
     return self
 end
 
--- Every page follows the new height, hidden ones too, so they are right when they are shown.
-function Tabs:_SetFlowHeight(height)
-    self.root:SetHeight(height)
+-- Every page follows the new size, hidden ones too, so they are right when they are shown.
+local function refreshPages(self)
     for _, page in ipairs(self.pages) do
         page._scroll:Refresh()
         page:RefreshRowBackgrounds()
     end
+end
+
+function Tabs:_SetFlowHeight(height)
+    self.root:SetHeight(height)
+    refreshPages(self)
+end
+
+function Tabs:_SetFlowWidth(width)
+    self.root:SetWidth(width, 0)
+    refreshPages(self)
+end
+
+-- Tabs in a container get here when the container changes width without the page's scroll changing.
+function Tabs:_OnContentWidthChanged()
+    refreshPages(self)
 end
 
 function TabPage:_FitContent()

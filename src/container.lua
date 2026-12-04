@@ -1,6 +1,7 @@
 local Components = require("src/core/components")
 local ContentMethods = require("src/core/content_methods")
 local Layout = require("src/core/layout")
+local Scroll = require("src/core/scroll")
 local Tooltip = require("src/tooltip")
 local Wheel = require("src/core/wheel")
 local WorldMap = require("src/core/world_map")
@@ -50,6 +51,9 @@ local function buildContainer(parent, options)
         end
         return rootX + (target.x or 0), rootY + (target.y or 0)
     end, parentContext)
+    -- The page can change width without this container being resized by a row, so it listens for it.
+    self.widthScroll = Scroll.findContaining(parentContext)
+    if self.widthScroll then self.widthScroll:RegisterWidthTarget(self) end
     return self
 end
 
@@ -73,7 +77,7 @@ function Container:SetContentHeight(height)
     if natural == previous then return end
     self.height = natural
     if self.flowOwner then
-        Layout.resize(self.flowOwner, self, natural)
+        Layout.resizeToContent(self.flowOwner, self, natural)
     else
         self.root:SetHeight(natural)
     end
@@ -83,6 +87,21 @@ function Container:_SetFlowHeight(height)
     self.root:SetHeight(height)
     self.height = height
     Layout.viewportResized(self)
+end
+
+function Container:_SetContentWidth(width)
+    if width == self.contentWidth then return end
+    self.contentWidth = width
+    Layout.widthChanged(self)
+end
+
+function Container:_SetFlowWidth(width)
+    self.root:SetWidth(width, 0)
+    self:_SetContentWidth(width)
+end
+
+function Container:_OnContentWidthChanged()
+    if self.root then self:_SetContentWidth(self.root.width) end
 end
 
 function Container:RefreshLayout()
@@ -109,6 +128,10 @@ function Container:Destroy()
         self.tooltipContext = nil
     end
     Layout.destroyManaged(self)
+    if self.widthScroll then
+        self.widthScroll:UnregisterWidthTarget(self)
+        self.widthScroll = nil
+    end
     if self.root then
         WorldMap.untrack(self.root)
         if loaded then self.root:Destroy() end

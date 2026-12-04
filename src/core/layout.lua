@@ -6,6 +6,8 @@ local DEFAULT_PADDING = 14
 local DEFAULT_START_Y = 12
 local DEFAULT_COLUMN_GAP = 8
 local DEFAULT_ROW_GAP = 8
+-- A pass that something changed under runs again. The limit stops two changes chasing each other.
+local MAX_FLEX_PASSES = 3
 
 local function copyOptions(value)
     local copy = {}
@@ -69,7 +71,7 @@ local function placePosition(layout, options, width, height, gap, defaults)
         options.x = options.x or layout.paddingLeft
         options.y = options.y or layout.nextY
         stackBelowPositioned(layout, options.y, height, gap)
-    elseif options.inline == true and layout.row ~= nil then
+    elseif (options.inline == true or layout.direction == "row") and layout.row ~= nil then
         options.x = options.x or layout.row.nextX
         options.y = layout.row.y + (options.offsetY or 0)
         layout.row.height = math.max(layout.row.height, (options.offsetY or 0) + height)
@@ -122,6 +124,26 @@ local function growWeight(options, absolute)
     return grow
 end
 
+-- In a row `grow` shares out spare width. A component that would fill the width of a page shares it
+-- too, unless it was given a width of its own.
+local function placeRowWidth(options, defaults, width)
+    width = math.max(0, width)
+    -- A width anchored to the whole host is a request to fill, not a width of the component's own.
+    local fills = defaults.fillWidth == true
+        and options._flowWidth == nil
+        and (options.width == nil or options.widthAnchor == 1.0)
+    local grow = options.grow
+    if type(grow) == "number" and grow > 0 then
+        options._flowGrow = grow
+    elseif fills then
+        options._flowGrow = 1
+    end
+    -- The row sets every child's width itself.
+    options._flowBaseWidth = width
+    options.width = width
+    options.widthAnchor = 0
+end
+
 function Layout.place(owner, value, defaults)
     defaults = defaults or {}
     if owner._flowLayout == nil then Layout.configure(owner) end
@@ -137,13 +159,19 @@ function Layout.place(owner, value, defaults)
     options._flowGap = gap
 
     local absolute = placePosition(layout, options, width, height, gap, defaults)
-    placeWidth(owner, options, defaults, layout, absolute, width)
+    if layout.direction == "row" then
+        placeRowWidth(options, defaults, width)
+    else
+        placeWidth(owner, options, defaults, layout, absolute, width)
+        options._flowGrow = growWeight(options, absolute)
+    end
     if options.height == nil then options.height = height end
     options._flowBaseHeight = height
-    options._flowGrow = growWeight(options, absolute)
 
     if options._flowBreakAfter and not absolute then finalizeRow(layout) end
-    growContent(owner, options.y + height)
+    -- A host that shares out its space sets its content height when the new item is managed. Growing
+    -- it here first would count the grown heights and show the scrollbar for a moment.
+    if layout.direction ~= "row" and not Flex.hasGrowers(owner) then growContent(owner, options.y + height) end
     return options
 end
 
@@ -246,9 +274,14 @@ end
 
 local function reflow(owner)
     local layout = owner._flowLayout
-    if layout == nil or layout.reflowing then return end
+    if layout == nil then return end
+    if layout.reflowing then
+        -- Something changed under the pass in progress, so it runs once more when it finishes.
+        layout.dirty = true
+        return
+    end
 
-    if not Flex.hasGrowers(owner) then
+    if layout.direction ~= "row" and not Flex.hasGrowers(owner) then
         local contentBottom = placeEntries(owner, flowHeight, false)
         if owner.SetContentHeight then
             owner:SetContentHeight(math.max(layout.minimumContentHeight, contentBottom + layout.paddingBottom))
@@ -256,12 +289,21 @@ local function reflow(owner)
         return
     end
 
-    Flex.column(owner, function(heightOf, dry)
+    local function place(heightOf, dry)
         local function entryHeight(root, placement, entry)
             return heightOf and heightOf(entry) or flowHeight(root, placement)
         end
         return placeEntries(owner, entryHeight, dry)
-    end)
+    end
+    for _ = 1, MAX_FLEX_PASSES do
+        layout.dirty = false
+        if layout.direction == "row" then
+            Flex.row(owner)
+        else
+            Flex.column(owner, place)
+        end
+        if not layout.dirty then break end
+    end
 end
 
 function Layout.remove(owner, component)
@@ -294,30 +336,53 @@ function Layout.refresh(owner)
     refreshRowBackgrounds(owner)
 end
 
--- A grower's own height is the minimum it grows from, so a new one has to be remembered.
-local function setBaseHeight(owner, component, height)
+-- A component's own height is the minimum it grows from, so a new one has to be remembered. The
+-- height the layout is giving it right now is not its own, unless the component `declared` it.
+-- Returns whether the height was the component's own, and whether it differs from the one remembered.
+local function setBaseHeight(owner, component, height, declared)
+    local own, changed = false, false
     for _, entry in ipairs(owner._managedFlowEntries or {}) do
-        if entry.component == component then entry.placement._flowBaseHeight = height end
+        local placement = entry.placement
+        if entry.component == component and (declared or not placement._flowAssigning) then
+            own = true
+            changed = changed or placement._flowBaseHeight ~= height
+            placement._flowBaseHeight = height
+        end
     end
+    return own, changed
 end
 
-function Layout.resize(owner, component, height)
+local function resize(owner, component, height, declared)
     local root = componentRoot(component)
     if root == nil then return end
 
     height = math.max(0, math.floor(height))
-    local layout = owner._flowLayout
-    if layout ~= nil and layout.reflowing then
-        -- A grower reporting the height it was just given: apply it, the reflow in progress places it.
-        root:SetHeight(height)
-        return
-    end
-    if height == root.height then return end
-    setBaseHeight(owner, component, height)
+    local sameHeight = height == root.height
+    -- A component repeating the height it already has says nothing new. A grown table does this
+    -- whenever its width changes, and that must not become its minimum.
+    if sameHeight and not declared then return end
+    local own, changed = setBaseHeight(owner, component, height, declared)
+    if sameHeight and not changed then return end
     root:SetHeight(height)
 
+    local layout = owner._flowLayout
+    if layout ~= nil and layout.reflowing then
+        -- The pass in progress places it, and runs again if this was not the height it gave.
+        if own then layout.dirty = true end
+        return
+    end
     reflow(owner)
     refreshRowBackgrounds(owner)
+end
+
+function Layout.resize(owner, component, height)
+    resize(owner, component, height, false)
+end
+
+-- For a host that fits its content. The layout may already have stretched it to this very height,
+-- and still has to learn that the content now needs it.
+function Layout.resizeToContent(owner, component, height)
+    resize(owner, component, height, true)
 end
 
 -- Persist an interactive origin adjustment so later row reflows keep it.
@@ -368,9 +433,29 @@ function Layout.bindViewport(owner, viewport)
 end
 
 function Layout.viewportResized(owner)
-    if owner._flowLayout == nil or not Flex.hasGrowers(owner) then return end
+    local layout = owner._flowLayout
+    -- A pass reads the viewport's height after it reports its content height, which is the only point
+    -- where a host gives it a new one. So a pass in progress already has it.
+    if layout == nil or layout.reflowing then return end
+    if layout.direction ~= "row" and not Flex.hasGrowers(owner) then return end
     reflow(owner)
     refreshRowBackgrounds(owner)
+end
+
+-- A host whose width changed without its scroll view changing lays its row out again and tells its
+-- children, which may fill it.
+function Layout.widthChanged(owner)
+    local layout = owner._flowLayout
+    if layout ~= nil and layout.direction == "row" then
+        reflow(owner)
+        refreshRowBackgrounds(owner)
+    end
+    for _, entry in ipairs(owner._managedFlowEntries or {}) do
+        local component = entry.component
+        if type(component) == "table" and component._OnContentWidthChanged ~= nil then
+            component:_OnContentWidthChanged()
+        end
+    end
 end
 
 function Layout.destroyManaged(owner)
