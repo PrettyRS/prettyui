@@ -8,41 +8,6 @@ local Wheel = require("src/core/wheel")
 local Table = {}
 Table.__index = Table
 
---[[
-    I've left some comments in the code mainly explaining some things for anyone that will edit this file,
-    I plan to add more comments soon when I get around to it.
-
-    Theres also other features that could be added in like maybe row selecting (Highlight selected row?)
-    But this is a solid foundation for tables for the time being.
-]]
-
---[[
-    Table is a scrollable column based grid with sizeable columns
-
-    Features Lazy loading (Maybe we need a better name for this?)
-        Lazy Loading: Your scroll content is sized for every row (Ensures the Scrollbar is right)
-        but only rows inside the viewable area + overscan are acutally built.
-        As you scroll rows that leave the viewable area are destroyed and rows that enter it
-        are built. This allows ComponentIDs to get reused after rows are Destroyed, so the tables
-        component count stays roughtly the same no matter how many rows it has.
-
-    Columns Explained:
-        key       - Refrence Key for data to be applied to the right columns (Renders Do not need keys)
-        label     - Column headers text.
-        width     - Column width (default 100)
-        stretch   - False keeps this column at its width when the table stretches (default true)
-        format    - optional function(value, rowData, rowIndex) -> Allows
-                    you to modify the Text without changing the underlying data (Text Columns only)
-        render    - optional function(cell, rowData, width, height, rowIndex) ->
-                    Builds custom content (buttons, sprites etc.) inside the cell layer.
-        sortable  - True lets a header click sort the rows by this column (default false)
-                    Click cycles ascending > descending > off (back to the original order).
-        sortValue - optional function(rowData) value to sort by instead of rowData[key]
-        draggable - True lets the user drag this columns header to a new position (default false)
-                    Columns without it can't be picked up, but still shift when others are dropped around them.
-        keepFirst - True on the first column keeps it first, it can't be dragged and nothing can be dropped in front of it.
-]]
-
 local DEFAULT_COLOURS = {
     header = 0x2A231BFF,
     headerHighlight = 0x3A3024FF,
@@ -193,30 +158,6 @@ function Table.getSize(options)
     return options.width or 600, options.height or 400
 end
 
---[[
-    Constructor
-    parent  - Parent we attach to same for all UI.
-
-    options
-        columns          - See Column options above.
-        rows             - initial row data.
-        sortKey          - column key to start sorted by (column must be sortable)
-        sortDirection    - "asc" or "desc" (default "asc" when sortKey is set)
-        onSort           - optional function(table, key, direction) called when the sort changes
-        onColumnsChanged - optional function(table, columns) called after the user drags a column
-        hoverCursor      - cursor shown over sortable/draggable headers
-        x, y             - position (default 0, 0)
-        width, height    - size (default 600 x 400). Without stretch table shrinks scroll bar & table to
-                            max column width.
-        stretch          - True allows columns to stretch to fill in remaing width. (default false)
-        rowHeight        - default 44
-        headerHeight     - default 28
-        scrollbarGap     - space between the last column and the scrollbar
-        padding          - horizontal text padding inside cells (default 8)
-        overscan         - extra rows built above/below the visable rows. (default 2)
-        emptyText        - shown when there is now row data (default "Nothing to show.")
-        colours          - partial override of DEFAULT_COLOURS
-]]
 function Table.new(parent, options)
     options = options or {}
     assert(options.columns and #options.columns > 0, "Table needs at least one column")

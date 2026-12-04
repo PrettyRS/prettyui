@@ -116,7 +116,7 @@ local bossTable = window:AddTable({
 : Column key to start the table sorted by (selected column must be sortable)
 
 `sortDirection`
-: "asc" or "desc" (default "asc when sortKey is set)
+: "asc" or "desc". Default **asc** when sortKey is set
 
 `onSort`
 : optional function(table, key, direction) called when sort changes
@@ -158,16 +158,16 @@ local bossTable = window:AddTable({
 : Optional callback function(cell, rowData, width, height, rowIndex) Allows you to insert custom content (Buttons, Sprites, ItemSlots) into the cell layer. `rowData` contains all the data for that row including all other keys information. 
 
 `sortable`
-: When **True** lets a header be clickable to sort the rows by this column (default false), click cycles ascending > decending > off (Original order)
+: When **True** lets a header be clickable to sort the rows by this column. Default false, click cycles ascending > decending > off (Original order)
 
 `sortValue`
 : optional function(rowData) value to sort by instead of rowData[key]
 
 `draggable`
-: When **True** lets the user drag this columns header to a new position (default false)
+: When True lets the user drag this columns header to a new position. Default **false**
 
 `keepFirst`
-: When **True** makes the column stick to the first position and does not allow anythign to be sat infront of it (default false)
+: When True makes the column stick to the first position and does not allow anythign to be sat infront of it. Default **false**
 
 
 {{% /api-card %}}
