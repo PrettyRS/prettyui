@@ -291,6 +291,26 @@ end
 wrapping:SetSize(200, 400)
 expect(wrapRow.root.height, 60, "a row follows a child that gets taller while the row is laid out")
 
+-- table width
+local sized = SimpleView.new(parent, { width = 500, height = 300 })
+local plain = sized:AddTable({ height = 60, columns = COLUMNS, rows = {} })
+local filling = sized:AddTable({ height = 60, fillWidth = true, stretch = true, columns = COLUMNS, rows = {} })
+local tableRow = sized:AddContainer({ direction = "row" })
+local rowTable = tableRow:AddTable({ width = 200, height = 60, fillWidth = true, columns = COLUMNS, rows = {} })
+expect(plain.width, 600, "a table keeps its default width unless asked to fill")
+expect(filling.width, 500 - 14 - 14, "a fill-width table takes the host's content width")
+expect(rowTable.width, 200, "a row decides the width of a fill-width table inside it")
+sized:SetSize(400, 300)
+expect(filling.width, 400 - 14 - 14, "a fill-width table follows the host's width")
+
+-- A growing table reports its grown height whenever its width changes. That is not a new minimum.
+local filled = SimpleView.new(parent, { width = 500, height = 600 })
+local grownTable =
+    filled:AddTable({ height = 96, grow = 1, fillWidth = true, stretch = true, columns = COLUMNS, rows = {} })
+filled:AddSimpleButton("Below", noop)
+filled:SetSize(500, 100)
+expect(grownTable.height, 96, "a growing fill-width table returns to its own minimum")
+
 local flickers = 0
 local steady = SimpleView.new(parent, { width = 400, height = 400 })
 steady:RegisterWidthTarget({ _OnContentWidthChanged = function() flickers = flickers + 1 end })

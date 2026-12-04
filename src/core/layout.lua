@@ -442,6 +442,16 @@ function Layout.viewportResized(owner)
     refreshRowBackgrounds(owner)
 end
 
+-- The width a component gets when it fills its host. A row hands out widths itself, so it has none.
+function Layout.contentWidth(owner)
+    local layout = owner._flowLayout
+    if layout == nil or layout.direction == "row" then return nil end
+    -- The content layer is read first: a host's own contentWidth is synced after its width targets run.
+    local width = owner.content and owner.content.width or owner.contentWidth
+    if width == nil then return nil end
+    return width - layout.paddingLeft - layout.paddingRight
+end
+
 -- A host whose width changed without its scroll view changing lays its row out again and tells its
 -- children, which may fill it.
 function Layout.widthChanged(owner)
