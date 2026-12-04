@@ -246,6 +246,10 @@ function Table:SetSize(width, height)
     self:_Relayout()
 end
 
+function Table:_SetFlowHeight(height)
+    self:SetSize(nil, height)
+end
+
 function Table:SetStretch(stretch)
     stretch = stretch == true
 

@@ -316,7 +316,7 @@ local function configurePage(tabs, index, options)
                 rootY + (tabs.content.y or 0) + (page.root.y or 0) + (scrollRoot.y or 0)
         end,
     })
-    Layout.configure(page, options.contentLayout)
+    Layout.configure(page, options.contentLayout, page._scroll)
     page.rowBackgroundColours = tab.rowBackgroundColours
         or tab.rowBackgroundColors
         or options.rowBackgroundColours
@@ -423,6 +423,15 @@ end
 function Tabs:BindFlow(owner)
     self.flowOwner = owner
     return self
+end
+
+-- Every page follows the new height, hidden ones too, so they are right when they are shown.
+function Tabs:_SetFlowHeight(height)
+    self.root:SetHeight(height)
+    for _, page in ipairs(self.pages) do
+        page._scroll:Refresh()
+        page:RefreshRowBackgrounds()
+    end
 end
 
 function TabPage:_FitContent()

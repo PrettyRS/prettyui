@@ -220,4 +220,15 @@ local b = weighted:AddList({ height = 40, grow = 1, entries = {} })
 expect(a.root.height, 120, "weight 2 takes two shares")
 expect(b.root.height, 81, "the rounding pixel goes to the last grower")
 
+-- a grown tabs block passes its height down, so a grower on its page fills it
+local host = SimpleView.new(parent, { width = 400, height = 400 })
+local tabs = host:AddTabs({ "One" }, { height = 100, grow = 1 })
+local inner = tabs:GetPage(1):AddTable({ width = 300, height = 60, grow = 1, columns = COLUMNS, rows = {} })
+-- tabs: 400 - 12 - 14 = 374. page: 374 - 42 (tab strip). table: 332 - 12 - 14
+expect(tabs.root.height, 374, "tabs fill the host")
+expect(inner.height, 306, "a table on the page fills the page")
+
+inner:SetSize(nil, 400)
+expect(inner.height, 400, "SetSize on a growing table becomes its new minimum")
+
 print("flex_layout_test: ok")

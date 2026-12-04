@@ -37,7 +37,9 @@ local function growContent(owner, bottom)
     owner:SetContentHeight(math.max(owner.contentHeight, bottom + layout.paddingBottom))
 end
 
-function Layout.configure(owner, options)
+-- `viewport` is the box the content fills (any table with a numeric `height`). Hosts that pass one let
+-- their growers follow its height.
+function Layout.configure(owner, options, viewport)
     options = options or {}
     owner.interfaceID = owner.content.interfaceID
     local startY = options.startY or DEFAULT_START_Y
@@ -55,6 +57,7 @@ function Layout.configure(owner, options)
         minimumContentHeight = owner.contentHeight or 0,
     }
     owner._managedFlowEntries = {}
+    if viewport ~= nil then Layout.bindViewport(owner, viewport) end
 end
 
 local function placePosition(layout, options, width, height, gap, defaults)
@@ -356,7 +359,6 @@ function Layout.resizeRect(owner, component, x, y, width, height)
     refreshRowBackgrounds(owner)
 end
 
--- Hosts name the box their content fills, so growers can follow its height.
 function Layout.bindViewport(owner, viewport)
     owner._flowViewport = viewport
     viewport.onHeightChanged = function()

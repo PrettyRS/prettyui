@@ -93,7 +93,7 @@ local function mountContent(self, parent, options, top)
         return rootX + (target.x or 0), rootY + (target.y or 0) - self._scroll.scrollY
     end, parentTooltipContext)
     self.tooltipContext.ownerWindow = self
-    Layout.configure(self, options.layout or options.textLayout)
+    Layout.configure(self, options.layout or options.textLayout, self._scroll)
     Tooltip.bind(self, self.root, parent, options.tooltip)
 end
 
