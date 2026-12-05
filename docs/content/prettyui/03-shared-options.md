@@ -44,6 +44,9 @@ window:AddSpriteButton("SETTINGS", openSettings, {
 `absolute` or `y`
 : Opts the component out of automatic flow.
 
+`grow`
+: A weight for sharing the host's spare height: `grow = 2` takes twice as much as `grow = 1`. `height` becomes the minimum, and nothing grows while the content already overflows. Supported by lists, tables, tabs and containers. Ignored on `inline` and absolute components and on components with a `heightAnchor`. Inside a row container it shares spare width instead.
+
 {{% /api-card %}}
 
 {{% api-card %}}

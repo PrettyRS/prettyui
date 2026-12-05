@@ -44,7 +44,7 @@ function SimpleView.new(parent, options)
         local rootX, rootY = self:_AbsolutePosition()
         return rootX + (target.x or 0), rootY + (target.y or 0) - self.scrollY
     end, parentContext)
-    Layout.configure(self, options.layout or options.textLayout)
+    Layout.configure(self, options.layout or options.textLayout, self)
     Tooltip.bind(self, self.root, parent, options.tooltip)
     return self
 end
