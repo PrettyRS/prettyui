@@ -244,7 +244,7 @@ end
 ]]
 function Table:SetSort(key, direction)
     if direction ~= "asc" and direction ~= "desc" then direction = nil end
-    
+
     if key == nil or direction == nil then
         key, direction = nil, nil
     end
@@ -546,14 +546,14 @@ function Table:_BuildHeaderHit(col)
 
     hit:Subscribe(
         ui.Hook.ONCLICK,
-        function(component, x, y)
-            return self:_HeaderPress(col, component, x, y)
+        function(component, x)
+            return self:_HeaderPress(col, component, x)
         end
     )
-    hit:Subscribe(ui.Hook.ONHOLD, function(component, x, y)
+    hit:Subscribe(ui.Hook.ONHOLD, function(component, x)
         return self:_HeaderMove(component, x)
     end)
-    hit:Subscribe(ui.Hook.ONDRAG, function(component, x, y)
+    hit:Subscribe(ui.Hook.ONDRAG, function(component, x)
         return self:_HeaderMove(component, x)
     end)
     hit:Subscribe(ui.Hook.ONRELEASE, function(component)
