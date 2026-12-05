@@ -244,7 +244,10 @@ end
 ]]
 function Table:SetSort(key, direction)
     if direction ~= "asc" and direction ~= "desc" then direction = nil end
-    if key == nil or direction == nil then key, direction = nil, nil end
+    
+    if key == nil or direction == nil then
+        key, direction = nil, nil
+    end
 
     if key == self.sortKey and direction == self.sortDirection then return end
 
@@ -541,14 +544,17 @@ function Table:_BuildHeaderHit(col)
     Wheel.bind(hit, { _onScrollWheel = self.parentWheel })
     Cursor.apply(hit, self.hoverCursor or config.Cursor.CURSOR_BLANK, true)
 
-    hit:Subscribe(ui.Hook.ONCLICK, function(component, x, y)
-        return self:_HeaderPress(col, component, x, y)
-    end)
+    hit:Subscribe(
+        ui.Hook.ONCLICK,
+        function(component, x, y)
+            return self:_HeaderPress(col, component, x, y)
+        end
+    )
     hit:Subscribe(ui.Hook.ONHOLD, function(component, x, y)
-        return self:_HeaderMove(component, x, y)
+        return self:_HeaderMove(component, x)
     end)
     hit:Subscribe(ui.Hook.ONDRAG, function(component, x, y)
-        return self:_HeaderMove(component, x, y)
+        return self:_HeaderMove(component, x)
     end)
     hit:Subscribe(ui.Hook.ONRELEASE, function(component)
         return self:_HeaderRelease(component)
@@ -669,7 +675,7 @@ function Table:_HeaderPress(col, hit, x, y)
 end
 
 -- Current mouse x in table space for an active press.
-function Table:_PressMouseX(press, hit, x)
+function Table._PressMouseX(press, hit, x)
     if press.rawOffset ~= nil then
         local raw = InterfaceMouse.GetPosition()
 
@@ -681,12 +687,12 @@ function Table:_PressMouseX(press, hit, x)
     return nil
 end
 
-function Table:_HeaderMove(hit, x, y)
+function Table:_HeaderMove(hit, x)
     local press = self.press
 
     if press == nil or press.hit ~= hit then return false end
 
-    local mouseX = self:_PressMouseX(press, hit, x)
+    local mouseX = self._PressMouseX(press, hit, x)
 
     if mouseX == nil then return false end
 
@@ -747,7 +753,7 @@ function Table:_GapAt(mouseX)
     return gap
 end
 
---[[ 
+--[[
     New column order for dropping the column at sourceIndex into gap, or nil if nothing changes.
     Columns that aren't draggable can't be picked up, but shift along like any other.
 ]]
