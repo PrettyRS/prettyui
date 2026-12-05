@@ -544,12 +544,9 @@ function Table:_BuildHeaderHit(col)
     Wheel.bind(hit, { _onScrollWheel = self.parentWheel })
     Cursor.apply(hit, self.hoverCursor or config.Cursor.CURSOR_BLANK, true)
 
-    hit:Subscribe(
-        ui.Hook.ONCLICK,
-        function(component, x)
-            return self:_HeaderPress(col, component, x)
-        end
-    )
+    hit:Subscribe(ui.Hook.ONCLICK, function(component, x)
+        return self:_HeaderPress(col, component, x)
+    end)
     hit:Subscribe(ui.Hook.ONHOLD, function(component, x)
         return self:_HeaderMove(component, x)
     end)
