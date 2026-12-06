@@ -9,8 +9,8 @@ local InterfaceMouse = require("src/core/mouse")
 local NativeInterfaceSettings = require("src/core/native_interface_settings")
 local WorldMap = require("src/core/world_map")
 
-local Frame = {}
-Frame.__index = Frame
+local HUD = {}
+HUD.__index = HUD
 
 local DEFAULT_DRAG_HANDLE_HEIGHT = 12
 local MIN_WIDTH = 220
@@ -34,9 +34,9 @@ local function copyOptions(options)
     return copy
 end
 
-local function buildFrame(parent, options)
+local function buildHUD(parent, options)
     options = options or {}
-    local self = setmetatable({}, Frame)
+    local self = setmetatable({}, HUD)
     self.parent = parent
     self.interfaceID = parent.interfaceID
     self.dragHandleHeight = clamp(options.dragHandleHeight or DEFAULT_DRAG_HANDLE_HEIGHT, 0, 32)
@@ -50,7 +50,7 @@ local function buildFrame(parent, options)
     self.respectInterfaceLock = options.respectInterfaceLock ~= false
     self.snapToEdges = options.snapToEdges ~= false
     self.locked = false
-    self.isFrame = true
+    self.isHUD = true
 
     self.root = Components.newContent(parent, copyOptions(options))
     self.root.clickthrough = true
@@ -182,7 +182,7 @@ local function buildFrame(parent, options)
 
     if self.resizeOutline then
         dragSequence = dragSequence + 1
-        self.indicatorEventID = "prettyui_frame_indicators_" .. dragSequence
+        self.indicatorEventID = "prettyui_hud_indicators_" .. dragSequence
         Event.Logic.Subscribe(self.indicatorEventID, function()
             if not self.root or ui.Interfaces:GetInterface(self.interfaceID) == nil then return end
             local hidden = self.locked or self.root.hidden == true
@@ -193,7 +193,7 @@ local function buildFrame(parent, options)
     if self.resizeOutline then self.resizeOutline.active:MoveToFront() end
 
     Snap.register(self)
-    NativeInterfaceSettings.watchMovementLock(self, Frame._SetLocked)
+    NativeInterfaceSettings.watchMovementLock(self, HUD._SetLocked)
     WorldMap.watch(self, function(suspended)
         if suspended then
             self:_stopDrag()
@@ -205,17 +205,17 @@ local function buildFrame(parent, options)
     return self
 end
 
-function Frame.new(parent, options)
-    return Components.withBatch(parent, function() return buildFrame(parent, options or {}) end)
+function HUD.new(parent, options)
+    return Components.withBatch(parent, function() return buildHUD(parent, options or {}) end)
 end
 
-function Frame:Mount(content)
-    assert(content ~= nil, "Frame:Mount expects a component or view")
-    assert(self.mountedContent == nil, "Frame already has mounted content")
+function HUD:Mount(content)
+    assert(content ~= nil, "HUD:Mount expects a component or view")
+    assert(self.mountedContent == nil, "HUD already has mounted content")
     local root = content.root or content
     assert(
         Components.sameComponent(root.parent, self.mountPoint),
-        "Create content under frame.mountPoint before calling Frame:Mount"
+        "Create content under hud.mountPoint before calling HUD:Mount"
     )
     self.mountedContent = content
     root:SetPos(0, 0)
@@ -225,7 +225,7 @@ function Frame:Mount(content)
     return content
 end
 
-function Frame:SetSize(width, height)
+function HUD:SetSize(width, height)
     self.root:SetSize(
         clamp(math.floor(width), self.minWidth, self.maxWidth),
         clamp(math.floor(height), self.minHeight, self.maxHeight)
@@ -239,7 +239,7 @@ function Frame:SetSize(width, height)
     end
 end
 
-function Frame:_SetLocked(locked)
+function HUD:_SetLocked(locked)
     if self.locked == locked then return end
     self.locked = locked
     if locked then self:_stopDrag() end
@@ -247,12 +247,12 @@ function Frame:_SetLocked(locked)
     Cursor.apply(self.dragHandle, config.Cursor.TOPLEVEL_V2_MOVE, not locked)
 end
 
-function Frame:SetRespectInterfaceLock(enabled)
+function HUD:SetRespectInterfaceLock(enabled)
     self.respectInterfaceLock = enabled == true
-    if self.root then NativeInterfaceSettings.watchMovementLock(self, Frame._SetLocked) end
+    if self.root then NativeInterfaceSettings.watchMovementLock(self, HUD._SetLocked) end
 end
 
-function Frame:Show()
+function HUD:Show()
     if not self.root or ui.Interfaces:GetInterface(self.interfaceID) == nil then return end
     Components.setHidden(self.root, false)
     Components.setHidden(self.dragHandle, false)
@@ -260,7 +260,7 @@ function Frame:Show()
     self.dragHandle:MoveToFront()
 end
 
-function Frame:Hide()
+function HUD:Hide()
     self:_stopDrag()
     if self.resize then self.resize:Cancel() end
     if self.root and ui.Interfaces:GetInterface(self.interfaceID) ~= nil then
@@ -269,7 +269,7 @@ function Frame:Hide()
     end
 end
 
-function Frame:Close()
+function HUD:Close()
     if self.onClose then self.onClose(self) end
     if self.destroyOnClose then
         self:Destroy()
@@ -278,7 +278,7 @@ function Frame:Close()
     end
 end
 
-function Frame:Destroy()
+function HUD:Destroy()
     if not self.root then return end
     WorldMap.unwatch(self)
     if self.indicatorEventID then
@@ -316,4 +316,4 @@ function Frame:Destroy()
     self.mountPoint = nil
 end
 
-return Frame
+return HUD

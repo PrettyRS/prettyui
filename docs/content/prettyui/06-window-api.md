@@ -215,11 +215,11 @@ automatically when the end user closes a window with the 'X' button.
 
 {{% doc-section %}}
 
-## Frame {#frame-api}
+## HUD {#hud-api}
 
 ```lua
 local gameArea = ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__GAME_AREA)
-local frame = prettyui.Frame.new(gameArea, {
+local hud = prettyui.HUD.new(gameArea, {
     x = 80,
     y = 80,
     width = 340,
@@ -227,19 +227,19 @@ local frame = prettyui.Frame.new(gameArea, {
     resizable = true,
 })
 
-local view = prettyui.SimpleView.new(frame.mountPoint, {
+local view = prettyui.SimpleView.new(hud.mountPoint, {
     categoryID = "auto",
     layout = { startY = 0 },
 })
-frame:Mount(view)
+hud:Mount(view)
 view:AddTitle("My overlay")
-view:AddSimpleButton("Close", function() frame:Hide() end)
+view:AddSimpleButton("Close", function() hud:Hide() end)
 ```
 
-`Frame` is a transparent shell with drag, resize, and UI lock support. Add a
-`SimpleView` or component to `frame.mountPoint` for content. The top 12px is an
+`HUD` is a transparent shell with drag, resize, and UI lock support. Add a
+`SimpleView` or component to `hud.mountPoint` for content. The top 12px is an
 invisible drag handle; set `dragHandleHeight = 0` to disable it. The mount point
-fills the frame. Set `layout = { startY = 0 }` to remove SimpleView's default
+fills the HUD. Set `layout = { startY = 0 }` to remove SimpleView's default
 top padding.
 
 {{% /doc-section %}}
