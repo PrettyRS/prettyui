@@ -156,7 +156,8 @@ end
         x, y           - position (default 0, 0)
         width, height  - size (default 600 x 400). Without stretch table shrinks scroll bar & table to
                             max column width.
-        stretch        - True allows columns to stretch to fill in remaing width. (default false)
+        stretch        - True allows columns to stretch to fill in remaing width. (default false, or
+                            true with fillWidth)
         rowHeight      - default 44
         headerHeight   - default 28
         fillWidth      - True keeps the table as wide as its host's content. (default false)
@@ -185,8 +186,9 @@ function Table.new(parent, options)
         self.rowHeight = options.rowHeight or 44
         self.headerHeight = options.headerHeight or 28
         self.scrollbarGap = options.scrollbarGap or 18
-        self.stretch = options.stretch == true
         self.fillWidth = options.fillWidth == true
+        -- A table that fills its host stretches its columns too, or the extra width would stay empty.
+        self.stretch = options.stretch == true or (options.stretch == nil and self.fillWidth)
         self.padding = options.padding or 8
         self.overscan = options.overscan or 2
         self.emptyText = options.emptyText or "Nothing to show."
