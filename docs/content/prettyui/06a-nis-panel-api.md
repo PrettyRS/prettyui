@@ -61,9 +61,9 @@ construction. Pass an explicit parent for a custom mount.
 : Starts enabled by default. Set false when the plugin owns the opening control.
   Saved enabled state overrides this default.
 `toggleButton`
-: The plugin-owned **RibbonButton** that opens and closes this panel. Every
+: The plugin-owned control that opens and closes this panel. Every
   NisPanel should have one. Use **SetToggleButton** when a native layer remount
-  replaces the button.
+  replaces the button. 
 
 
 `categoryID`
@@ -299,11 +299,5 @@ function PluginShutdown()
     end
 end
 ```
-
-`SettingsLayerReady` with `hasSettingsIcon` is the equivalent native mounting
-alternative when a consumer wants its visibility controls in its own settings
-page. It is not another shared PrettyUI surface. Do not show or toggle a panel
-merely because its native layer was presented, and do not install a permanent
-shortcut or global key listener on a consumer's behalf.
 
 {{% /doc-section %}}
