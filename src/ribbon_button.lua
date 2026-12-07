@@ -18,6 +18,7 @@ function RibbonButton.new(parent, spriteID, action, options)
     self.disabled = action == nil or options.disabled == true
     self.hovered = false
     self.active = false
+    self._prettyuiRibbonButton = true
 
     self.interfaceID = parent.interfaceID
     self.root = Components.new(ui.Layer, parent, options)
@@ -94,6 +95,14 @@ function RibbonButton:SetTooltip(value)
 end
 
 function RibbonButton:Destroy()
+    local panels = self._nisPanels
+    self._nisPanels = nil
+    while panels do
+        local panel = next(panels)
+        if not panel then break end
+        panels[panel] = nil
+        panel:_DetachToggleButton(self)
+    end
     Tooltip.unbind(self)
     if self.root then
         if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end

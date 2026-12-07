@@ -1,314 +1,166 @@
 local Fixture = require("tests/nis_fixture")
 local nativeScene = require("tests/nis_native_fixture")
 
-local function sidebar(f, nativeDock)
-    config.Cursor.CURSOR_OPEN = { id = 7 }
-    local dock = nativeDock and nativeScene(f)
-    local scene = dock or nativeScene(f)
-    local top = scene.node(4088, 51, nil, 0, 0, 1200, 800)
-    local viewportID = dock and 1477 or 4089
-    local viewport = scene.node(viewportID, 52, nil, 0, 0, 1200, 800)
-    local area = dock and dock.area or scene.node(4089, 53, viewport, 0, 0, 1200, 800)
-    if dock then
-        area.parent = viewport
-        viewport.children[#viewport.children + 1] = area
-        viewport.renderChildren[#viewport.renderChildren + 1] = area
-    end
-    area:SetSize(0, 0, 1, 1)
-    area:SetPos(0, 0, 0.5, 0.5, 0.5, 0.5)
-    local view = scene.node(4089, 54, viewport, 0, 0, 1200, 800)
-    view:SetSize(0, 0, 1, 1)
-    local content = scene.node(4089, 56, view, 0, 0, 1200, 800)
-    content:SetSize(0, 0, 1, 1)
-    local render = scene.node(4089, 57, content, 0, 0, 1200, 800)
-    render:SetSize(0, 0, 1, 1)
-    render.visibleGlobal = true
-    scene.node(4089, 55, area, 988, 488, 212, 312)
-    id.Component.TOPLEVEL_V2__PLUGIN_BUILD_LAYER_TOP = (4088 << 16) | 51
-    id.Component.TOPLEVEL_V2__VIEWPORT = (viewportID << 16) | 52
-    id.Component.TOPLEVEL_V2__GAME_AREA = (area.interfaceID << 16) | area.staticID
-    id.Component.TOPLEVEL_V2__GAMEVIEW_WINDOW = (4089 << 16) | 54
-    id.Component.TOPLEVEL_V2__GAMEVIEW_WINDOW_CONTENT = (4089 << 16) | 56
-    id.Component.TOPLEVEL_V2__RENDER_LAYER = (4089 << 16) | 57
-    id.Component.TOPLEVEL_V2__INVENTORY_WINDOW = (4089 << 16) | 55
-    f.parent = area
-    local function find(node, icon)
-        if node.spriteID == icon then return node.parent end
-        for _, child in ipairs(node.children) do
-            local result = find(child, icon)
-            if result then return result end
-        end
-    end
-    local ribbon = require("src/ribbon_bar")
-    ribbon.Start()
-    return {
-        native = dock,
-        top = top,
-        area = area,
-        gameview = view,
-        gamecontent = content,
-        render = render,
-        click = function(panel)
-            f.fire(assert(find(top, panel.tabIcon), "missing ribbon button"), ui.Hook.ONCLICK)
-        end,
-    }
-end
-local function crop(f, scene, width, description)
-    local visible = 1200 - width
-    f.expect(scene.gameview.width, visible, description .. " gameview window clips at sidebar")
-    f.expect(scene.gameview.size.widthParentPc, 0, description .. " clipped window uses absolute width")
-    f.expect(scene.gameview.height, 800, description .. " gameview keeps full height")
-    f.expect(scene.gamecontent.parent, scene.gameview, description .. " content belongs to gameview")
-    f.expect(scene.gamecontent.width, visible, description .. " content fills window")
-    f.expect(scene.gamecontent.size.widthParentPc, 1, description .. " content retains fill descriptor")
-    f.expect(scene.render.parent, scene.gamecontent, description .. " render belongs to content")
-    f.expect(scene.render.visibleGlobal, true, description .. " render remains visible")
-    f.expect(scene.render.width, 1200, description .. " render keeps full viewport width")
-    f.expect(scene.render.height, 800, description .. " render keeps full height")
-    f.expect(scene.render.size.widthParentPc, 0, description .. " render width is absolute")
-    f.expect(scene.render.x, -math.floor(width / 2), description .. " native viewport remains centered")
+local function setMode(f, classic)
+    f.classicMode.value = classic and 1 or 0
+    f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
 end
 
-Fixture.run("Classic sidebar clicks mount one page, collapse without disabling, and release content", function(f)
-    local scene = sidebar(f)
+Fixture.run("Classic floating panels share one global lock below the world-map control", function(f)
+    f.classicMode.value = 1
+    local settings = require("src/settings")
+    local classicLock = require("src/nis/classic_lock")
+    local geometry = { f.parent.x, f.parent.y, f.parent.width, f.parent.height }
+    local a = f:panel({ x = 100, y = 100, width = 300, height = 200 })
+    local b = f:panel({ x = 500, y = 100, width = 300, height = 200 })
+    assert(a.content and b.content and not a.root.hidden and not b.root.hidden)
+    assert(a.locked and b.locked, "Classic movement starts locked")
+    assert(a.headerLeft.hidden and b.headerLeft.hidden, "locked Classic panels hide their headers")
+    f.expect(a:_HeaderHeight(), 0, "locked Classic panels do not reserve header space")
+    local lock = assert(classicLock.button(), "Classic owns one global lock button")
+    f.expect(lock.root.width, 18, "global lock is larger than the old panel control")
+    f.expect(lock.root.height, 18, "global lock uses a square hit target")
+    f.expect(lock.root.x, 960, "global lock centers below the Classic world-map control")
+    f.expect(lock.root.y, 223, "global lock clears the Classic world-map control")
+    f.expect(f.hitAt(f.parent, lock.root.x + 1, lock.root.y + 1), lock.root, "global lock stays reachable")
+    f.fire(lock.root, ui.Hook.ONCLICK)
+    f.expect(settings.get("allowClassicMovement"), true, "global lock writes the Classic preference")
+    assert(not a.locked and not b.locked, "one lock unlocks every NisPanel")
+    assert(not a.headerLeft.hidden and not b.headerLeft.hidden, "unlocked Classic panels show their headers")
+    assert(not a.closeButton.hidden and a.closeButton.enabled, "unlocked Classic panels show close controls")
+    local close = f.hitAt(f.parent, a.root.x + a.root.width - 6, a.root.y + 6)
+    f.expect(close, a.closeButton, "Classic close control owns the right header slot")
+    f.fire(close, ui.Hook.ONCLICK)
+    assert(not a:IsActive(), "Classic close control hides the panel")
+    a:Show()
+    assert(a:IsActive(), "a Classic panel closed by its control remains reusable")
+    assert(lock.disabled, "global lock shows the unlocked artwork")
+    assert(a:DockTo(b), "Classic panels still use PrettyUI tab groups")
+    a:SelectTab()
+    assert(a._nisGroup == b._nisGroup and a._nisGroup.active == a)
+    a:Undock()
+    f.expect(a.resize.enabled, true, "Classic resize controller unlocks")
+    a:SetSize(340, 200)
+    f.expect(a.root.width, 340, "Classic floating panel resizes while globally unlocked")
+    settings.set("allowClassicMovement", false)
+    assert(a.locked and b.locked and a.headerLeft.hidden and b.headerLeft.hidden)
+    f:resize(a, "e", 40, 0)
+    f.expect(a.root.width, 340, "Classic lock blocks resize gestures")
+    f.expect(f.hitAt(f.parent, lock.root.x + 1, lock.root.y + 1), lock.root, "locked control remains interactive")
+    f.expect(f.parent.x, geometry[1], "Classic panels do not shift native x")
+    f.expect(f.parent.y, geometry[2], "Classic panels do not shift native y")
+    f.expect(f.parent.width, geometry[3], "Classic panels do not reserve native width")
+    f.expect(f.parent.height, geometry[4], "Classic panels do not reserve native height")
+end)
+
+Fixture.run("Classic drag grouping does not depend on native placement indexing", function(f)
+    f.classicMode.value = 1
+    local settings = require("src/settings")
+    settings.set("allowClassicMovement", true)
+    local source = f:panel({ x = 100, y = 100, width = 300, height = 200 })
+    local target = f:panel({ x = 500, y = 100, width = 300, height = 200 })
+    local snap = require("src/core/snap")
+    local collect = snap.collect
+    snap.collect = function() error("native topology unavailable") end
+    source.root.enabled, target.root.enabled = false, false
+    local ok, problem = pcall(function()
+        f:begin(source)
+        f:move(source, 650, 130)
+        f:release(source)
+    end)
+    snap.collect = collect
+    assert(ok, problem)
+    assert(source._nisGroup == target._nisGroup, "Classic drag still groups PrettyUI panels")
+    assert(source._nisGroup.active == source and target.root.hidden, "Classic drop selects the dragged panel")
+    assert(source._nisTabs.visible and #source._nisTabs.tabs == 2, "Classic group renders both tabs")
+    assert(not source._nisTabs.root.hidden, "tab artwork does not inherit the shell layer's input state")
+end)
+
+Fixture.run("Classic panels remain draggable after plugin reload", function(f)
     f.classicMode.value = 1
     require("src/settings").set("allowClassicMovement", true)
-    f:lock(true)
-    local builds, cleanups = 0, 0
-    local function content(owner)
-        builds = builds + 1
-        owner:AddText("Page")
-        return function() cleanups = cleanups + 1 end
-    end
-    local a = f:panel({ tabIcon = 830001, contentHeight = 1200, buildContent = content })
-    local b = f:panel({ tabIcon = 830002, buildContent = content })
-    assert(a.content == nil and b.content == nil and builds == 0)
-    f.expect(scene.area.width, 1156, "collapsed rail reserves native space")
-    crop(f, scene, 44, "cold-start collapsed rail")
-    scene.click(a)
-    f.expect(scene.area.width, 856, "expanded page reserves native space")
-    crop(f, scene, 344, "expanded page")
-    assert(a.content.interfaceID == scene.top.interfaceID and a.root.hidden)
-    a:SetScrollPosition(64)
-    scene.click(b)
-    assert(a.content == nil and b.content ~= nil and cleanups == 1)
-    scene.click(a)
-    f.expect(a.scrollY, 64, "sidebar selection restores scroll offset")
-    scene.click(a)
-    assert(a.content == nil and a:IsActive(), "collapse is not deactivation")
-    f.expect(scene.area.width, 1156, "collapse restores rail-only reservation")
-    crop(f, scene, 44, "collapsed page")
-    a:Destroy()
-    b:Destroy()
-    f.expect(scene.area.width, 1200, "last panel releases native reservation")
-    f.expect(scene.gameview.width, 1200, "last panel restores full native gameview")
-    f.expect(scene.render.position.x, 0, "last panel restores render origin")
-    f.expect(scene.render.size.widthParentPc, 1, "last panel restores native render descriptor")
-    f.expect(builds, cleanups, "every mounted page is cleaned up")
+    local panel = f:panel({ id = "classic-reload-drag" })
+    panel:Destroy()
+    f:restart()
+    panel = f:panel({ id = "classic-reload-drag" })
+    f:begin(panel)
+    f:move(panel, 450, 300)
+    f:release(panel)
+    Fixture.rect(panel.root, 300, 294, 300, 200)
+    f:resize(panel, "e", 40, 0)
+    Fixture.rect(panel.root, 300, 294, 340, 200)
 end)
 
-Fixture.run("live Modern to Classic transition delays only native crop for ten logic ticks", function(f)
-    local scene = sidebar(f)
-    local panel = f:panel({ tabIcon = 830004 })
-    f.classicMode.value = 1
-    f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
-    f.expect(scene.area.width, 1156, "Classic HUD rail reserves space immediately")
-    f.expect(scene.gameview.width, 1200, "mode notification does not crop outgoing Modern gameview")
-    for _ = 1, 9 do
-        f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
-        f:emit("Logic")
-    end
-    f.expect(scene.area.width, 1156, "nine ticks retain immediate HUD reservation")
-    f.expect(scene.gameview.width, 1200, "extra var events never count as logic ticks")
-    f.expect(scene.render.size.widthParentPc, 1, "render stays native during transition")
-    f:emit("Logic")
-    crop(f, scene, 44, "live transition collapsed rail")
-    scene.click(panel)
-    f.expect(scene.area.width, 856, "expanded rail reserves full HUD width")
-    crop(f, scene, 344, "live transition expanded page")
-    f.classicMode.value = 0
-    f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
-    f.expect(scene.gameview.width, 1200, "mode exit restores native window")
-    f.expect(scene.render.position.x, 0, "mode exit restores render origin")
-    f.expect(scene.render.size.widthParentPc, 1, "mode exit restores render width")
-end)
-
-Fixture.run("mode round trip preserves modern grouping, selection, bounds and ribbon preferences", function(f)
-    local scene = sidebar(f)
+Fixture.run("Classic rejects native nesting and Modern restores its saved binding", function(f)
+    local scene = nativeScene(f)
     local settings = require("src/settings")
-    settings.set("ribbonBarPosition", "top")
-    settings.set("ribbonBarAutoHide", true)
-    local a = f:panel({ id = "a", tabIcon = 830001 })
-    local b = f:panel({ id = "b", x = 500, width = 300, height = 260, tabIcon = 830002 })
-    assert(a:DockTo(b))
+    settings.set("respectInterfaceLock", false)
+    f:lock(false)
+    local a = f:panel({ id = "classic-native-a", x = 100, y = 100 })
+    local b = f:panel({ id = "classic-native-b", x = 450, y = 100 })
+    assert(a:DockTo(scene.notes.frame), "Modern accepts the compatible native host")
+    assert(b:DockTo(a), "Modern panel joins the native group")
     b:SelectTab()
-    local groupID = f:saved("a").group
-    scene.gameview:SetSize(1000, 0, 0, 1)
-    f.classicMode.value = 1
-    f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
-    for _ = 1, 9 do
-        f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
-        f:emit("Logic")
-    end
-    f.expect(scene.gameview.width, 1000, "repeated var events do not accelerate native crop")
+    assert(b._nisNative and b._nisNative.group.active == b)
+    setMode(f, true)
+    assert(not a._nisNative and not b._nisNative, "Classic detaches every PrettyUI page from native hosts")
+    assert(a._nisNativePending and b._nisNativePending, "Modern native membership remains pending")
+    settings.set("allowClassicMovement", true)
+    assert(not a:DockTo(scene.notes.frame), "Classic rejects explicit native docking while unlocked")
+    assert(a:DockTo(b), "Classic retains PrettyUI-only grouping")
+    a:Undock()
+    assert(a._nisNativePending and b._nisNativePending, "Classic grouping preserves Modern native membership")
+    scene.notes.frame.visibleGlobal = false
+    setMode(f, false)
+    assert(not a._nisNative and not b._nisNative, "Modern waits for its native host to settle")
+    assert(a._nisNativePending and b._nisNativePending, "a missing host retains deferred native membership")
+    scene.notes.frame.visibleGlobal = true
     f:emit("Logic")
-    assert(a.content == nil and b.content == nil, "mode entry starts collapsed")
-    f.expect(scene.gameview.width, 1000, "collapsed rail leaves existing gameview inset alone")
-    scene.click(a)
-    assert(a.content ~= nil and a.root.hidden)
-    crop(f, scene, 344, "overlapping fixed-width view")
-    scene.click(a)
-    f.expect(scene.gameview.width, 1000, "collapse restores exact native fixed width")
-    f.expect(scene.gameview.size.width, 1000, "collapse restores fixed-width descriptor")
-    f.expect(scene.gameview.size.widthParentPc, 0, "collapse restores native width anchor")
-    f.expect(scene.render.position.x, 0, "collapse restores native render origin")
-    f.expect(scene.render.size.widthParentPc, 1, "collapse restores native render sizing")
-    scene.click(a)
-    crop(f, scene, 344, "fixed-width page reopened")
-    assert(f:saved("a").group == groupID, "Classic selection must not rewrite modern membership")
-    f.classicMode.value = 0
-    f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
-    f:emit("Logic")
-    assert(a._nisGroup == b._nisGroup and a._nisGroup.active == b)
-    assert(a.content == nil and b.content ~= nil)
-    Fixture.rect(b.root, 500, 100, 300, 260)
-    f.expect(scene.area.width, 1200, "mode exit returns native space")
-    f.expect(scene.render.position.x, 0, "mode exit restores render origin")
-    f.expect(scene.render.size.widthParentPc, 1, "mode exit restores native render sizing")
-    f.expect(scene.gameview.width, 1000, "mode exit restores the native fixed-width view")
-    f.expect(settings.get("ribbonBarPosition"), "top", "modern edge preference")
-    f.expect(settings.get("ribbonBarAutoHide"), true, "modern auto-hide preference")
+    assert(a._nisNative, "Modern restores the first native page after the host settles")
+    assert(b._nisNative, "Modern restores the second native page after the host settles")
+    assert(b._nisNative.group.active == b, "Modern restores native selection")
 end)
 
-Fixture.run("fixed-width gameview that fits beside the expanded sidebar is untouched", function(f)
-    local scene = sidebar(f)
-    scene.gameview:SetSize(800, 0, 0, 1)
+Fixture.run("Classic header space follows the global lock", function(f)
     f.classicMode.value = 1
-    local panel = f:panel({ tabIcon = 830003 })
-    f.expect(scene.gameview.width, 800, "collapsed rail does not resize fitting gameview")
-    scene.click(panel)
-    f.expect(scene.gameview.width, 800, "expanded sidebar does not resize fitting gameview")
-    f.expect(scene.gameview.size.width, 800, "fixed native window descriptor remains unchanged")
-    f.expect(scene.render.size.widthParentPc, 1, "fitting view retains native render descriptor")
-    f.expect(scene.render.position.x, 0, "fitting view retains native render origin")
+    local settings = require("src/settings")
+    local classicLock = require("src/nis/classic_lock")
+    local a = f:panel({ width = 64, height = 21 })
+    local b = f:panel({ x = 400, width = 64, height = 21 })
+    f.expect(a:_HeaderHeight(), 0, "locked Classic panel hides its header")
+    settings.set("allowClassicMovement", true)
+    assert(a:DockTo(b))
+    a:SelectTab()
+    f.expect(a._nisTabs.root.y, a.root.y + 16, "unlocked Classic tabs begin below the header")
+    settings.set("allowClassicMovement", false)
+    f.expect(a:_HeaderHeight(), 0, "locking removes grouped header space")
+    f.expect(a._nisTabs.root.y, a.root.y + 4, "locked tabs move to the frame edge")
+    local lock = assert(classicLock.button())
+    f.expect(lock.root.hidden, false, "global lock remains visible while panels are locked")
+    setMode(f, false)
+    f.expect(lock.root.hidden, true, "Modern mode hides the global Classic lock")
 end)
 
-Fixture.run("panels without geometry choose modern placement after leaving Classic", function(f)
-    local scene = sidebar(f)
-    f.classicMode.value = 1
-    local panel = f.NisPanel.new(f.parent, { id = "default", tabIcon = 830011 })
-    f.panels[#f.panels + 1] = panel
-    scene.click(panel)
-    assert(panel.content ~= nil and panel.root.hidden)
-    require("src/settings").set("ribbonBarPosition", "right")
-    f.classicMode.value = 0
-    f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
-    f:emit("Logic")
-    Fixture.rect(panel.root, 850, 200, 300, 400)
-    assert(panel.content ~= nil and not panel.root.hidden)
-end)
-
-Fixture.run(
-    "native-docked panels round trip in order without rebuilding hidden pages or repeating group presentation",
-    function(f)
-        local scene = sidebar(f, true)
-        local builds = { 0, 0, 0 }
-        local function content(index)
-            return function(owner)
-                builds[index] = builds[index] + 1
-                owner:AddText("Page")
-            end
-        end
-        local a = f:panel({ id = "native-a", tabIcon = 830021, buildContent = content(1) })
-        local b = f:panel({ id = "native-b", tabIcon = 830022, buildContent = content(2) })
-        local c = f:panel({ id = "native-c", tabIcon = 830023, buildContent = content(3) })
-        assert(a:DockTo(scene.native.notes.frame) and b:DockTo(a) and c:DockTo(b))
-        b:SelectTab()
-        local panels = { a, b, c }
-        local group = b._nisNative.group
-        assert(group.members[1] == a and group.members[2] == b and group.members[3] == c and group.active == b)
-
-        f.classicMode.value = 1
-        f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
-        for index, panel in ipairs(panels) do
-            assert(panel._nisNative == nil and panel._nisClassicState.native, "Classic suspends native membership")
-            f.expect(panel._nisClassicState.native.index, index, "Classic snapshots original native tab order")
-            f.expect(panel._nisClassicState.native.selected, panel == b, "Classic snapshots middle selection")
-        end
-        local before = { table.unpack(builds) }
-        f.classicMode.value = 0
-        f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
-        for _ = 1, 9 do
-            f:emit("Logic")
-        end
-        assert(a._nisNativePending and b._nisNativePending and c._nisNativePending)
-        f.expect(builds[1], before[1], "unselected first page is not built as a transient standalone")
-        f.expect(builds[3], before[3], "unselected last page is not built as a transient standalone")
-        f.expect(builds[2], before[2], "selected page waits for the native host instead of building transiently")
-
-        local raises = 0
-        local moveToFront = b.root.MoveToFront
-        b.root.MoveToFront = function(root)
-            raises = raises + 1
-            return moveToFront(root)
-        end
-        f:emit("Logic")
-        group = b._nisNative and b._nisNative.group
-        assert(group and a._nisNative.group == group and c._nisNative.group == group, "all pages rejoin the host")
-        assert(group.members[1] == a and group.members[2] == b and group.members[3] == c, "native order survives")
-        assert(
-            group.active == b and b.content ~= nil and a.content == nil and c.content == nil,
-            "middle page remains selected"
-        )
-        assert(raises <= 2, "restoration presents the selected native group once, not once per member")
-        f.expect(builds[1], before[1], "hidden first page remains unbuilt after native restore")
-        f.expect(builds[3], before[3], "hidden last page remains unbuilt after native restore")
-        f.expect(builds[2], before[2] + 1, "selected page is built once on native restore")
-        for _ = 1, 3 do
-            f:emit("Logic")
-        end
-        f.expect(builds[1], before[1], "idle native ticks do not rebuild the first hidden page")
-        f.expect(builds[3], before[3], "idle native ticks do not rebuild the last hidden page")
+Fixture.run("mode-only notifications relayout once even when effective lock is unchanged", function(f)
+    local settings = require("src/settings")
+    settings.set("respectInterfaceLock", false)
+    settings.set("allowClassicMovement", true)
+    local panel = f:panel()
+    assert(not panel.locked)
+    local layouts = 0
+    local layout = panel._LayoutBody
+    panel._LayoutBody = function(self)
+        layouts = layouts + 1
+        return layout(self)
     end
-)
-
-Fixture.run("missing native host keeps a usable page at the due tick and redocks when it returns", function(f)
-    local scene = sidebar(f, true)
-    local panel = f:panel({ id = "late-native", tabIcon = 830024 })
-    assert(panel:DockTo(scene.native.notes.frame))
-    f.classicMode.value = 1
-    f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
-    scene.native.notes.frame.nativeShown = false
-    f.classicMode.value = 0
-    f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
-    for _ = 1, 10 do
+    setMode(f, true)
+    f.expect(layouts, 1, "Modern to Classic relayouts despite staying unlocked")
+    f.expect(panel._classicMode, true, "panel caches actual Classic mode")
+    for _ = 1, 3 do
+        setMode(f, true)
         f:emit("Logic")
     end
-    assert(panel._nisNative == nil and panel._nisNativePending, "missing native host remains queued")
-    assert(panel.content ~= nil and not panel.root.hidden, "failed redock retains usable standalone content")
-    scene.native.notes.frame.nativeShown = true
-    f:emit("Logic")
-    assert(
-        panel._nisNative and panel._nisNative.group.active == panel and panel.content ~= nil,
-        "late native host restores membership and selected content"
-    )
-end)
-
-Fixture.run("classic round trip restores directly into a smaller native host", function(f)
-    local scene = sidebar(f, true)
-    local panel = f:panel({ id = "resized-native", minHeight = 200, tabIcon = 830025 })
-    assert(panel:DockTo(scene.native.notes.frame))
-    f.classicMode.value = 1
-    f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
-    scene.native.notes.body:SetSize(371, 100)
-    f.classicMode.value = 0
-    f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
-    for _ = 1, 10 do
-        f:emit("Logic")
-    end
-    local binding = assert(panel._nisNative, "restore must not wait for the native host to grow")
-    assert(binding.group.active == panel and panel.content and panel.root.height == 100)
-    scene.native.notes.body:SetSize(371, 309)
-    f:emit("Logic")
-    assert(panel._nisNative == binding and panel.root.height == 309, "reflow resizes the same docked page")
+    f.expect(layouts, 1, "unchanged mode and lock events do not relayout content")
+    setMode(f, false)
+    f.expect(layouts, 2, "Classic to Modern relayouts despite staying unlocked")
 end)

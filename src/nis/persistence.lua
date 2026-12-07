@@ -1,6 +1,7 @@
 local Persistence = {}
 local sameComponent = require("src/core/components").sameComponent
 local WorldMap = require("src/core/world_map")
+local NativeInterfaceSettings = require("src/core/native_interface_settings")
 local database = PersistentDB
 local KEY = "prettyui.nis-layout.v1"
 local state
@@ -23,11 +24,34 @@ local function set(record, key, value)
     return true
 end
 
-local function geometry(record, root)
+local function position(record, classic)
+    local positions = record.positions
+    local saved = positions and positions[classic and "classic" or "modern"]
+    return saved and saved.x or record.x, saved and saved.y or record.y
+end
+
+local function geometry(record, root, classic)
     local changed = set(record, "pendingX", nil)
     changed = set(record, "pendingY", nil) or changed
-    changed = set(record, "x", root.x) or changed
-    changed = set(record, "y", root.y) or changed
+    local x, y = root.x, root.y
+    changed = set(record, "x", x) or changed
+    changed = set(record, "y", y) or changed
+    local key = classic == nil and NativeInterfaceSettings.isClassicUI() or classic
+    local positions = record.positions
+    if not positions then
+        positions = {}
+        record.positions = positions
+        changed = true
+    end
+    local name = key and "classic" or "modern"
+    local saved = positions[name]
+    if not saved then
+        saved = {}
+        positions[name] = saved
+        changed = true
+    end
+    changed = set(saved, "x", x) or changed
+    changed = set(saved, "y", y) or changed
     changed = set(record, "width", root.width) or changed
     return set(record, "height", root.height) or changed
 end
@@ -65,11 +89,12 @@ function Persistence.prepare(options)
     for key, value in pairs(options) do
         restored[key] = value
     end
-    if record.x ~= nil and not record.pendingX then
-        restored.x, restored.xAnchor = record.x, nil
+    local x, y = position(record, NativeInterfaceSettings.isClassicUI())
+    if x ~= nil and not record.pendingX then
+        restored.x, restored.xAnchor = x, nil
     end
-    if record.y ~= nil and not record.pendingY then
-        restored.y, restored.yAnchor = record.y, nil
+    if y ~= nil and not record.pendingY then
+        restored.y, restored.yAnchor = y, nil
     end
     restored.width, restored.height = record.width or options.width, record.height or options.height
     restored.active = record.active ~= false
@@ -133,8 +158,10 @@ local function join(ids, active)
     for _, panelID in ipairs(ordered) do
         state.panels[panelID].group = key
         state.panels[panelID].dockTo = nil
-        state.panels[panelID].native = nil
-        if live[panelID] then live[panelID]._nisNativePending = nil end
+        if not NativeInterfaceSettings.isClassicUI() then
+            state.panels[panelID].native = nil
+            if live[panelID] then live[panelID]._nisNativePending = nil end
+        end
     end
     return true
 end
@@ -152,7 +179,7 @@ local function restore(groups, affected)
         local members, parent, active = {}, nil, nil
         for _, panelID in ipairs(saved.members) do
             local panel = live[panelID]
-            local eligible = loaded(panel) and not panel._nisClassic and not panel._nisHidden
+            local eligible = loaded(panel) and not panel._nisHidden
             if eligible and parent == nil then parent = panel.parent end
             eligible = eligible and sameComponent(panel.parent, parent)
             if eligible then restoreMember(panel, members) end
@@ -160,12 +187,13 @@ local function restore(groups, affected)
         end
         if #members > 0 then
             local record = state.panels[saved.active] or state.panels[members[1]._nisPersistenceID]
+            local x, y = position(record, NativeInterfaceSettings.isClassicUI())
             if #members > 1 then
                 groups.restore({
                     members = members,
                     active = active or members[1],
-                    x = record.x,
-                    y = record.y,
+                    x = x,
+                    y = y,
                     width = record.width,
                     height = record.height,
                 }, false)
@@ -174,8 +202,8 @@ local function restore(groups, affected)
                 local width = math.max(panel.minWidth, math.min(panel.maxWidth or math.huge, record.width))
                 local height = math.max(panel.minHeight, math.min(panel.maxHeight or math.huge, record.height))
                 panel:_ApplyRectSingle(
-                    math.max(0, math.min(record.x, panel.parent.width - width)),
-                    math.max(0, math.min(record.y, panel.parent.height - height)),
+                    math.max(0, math.min(x, panel.parent.width - width)),
+                    math.max(0, math.min(y, panel.parent.height - height)),
                     width,
                     height
                 )
@@ -216,8 +244,8 @@ function Persistence.register(panel, options, groups)
     panel._nisNativePending = existing and existing.native
     if not state.panels[options.id] then
         local record = { dockTo = options.dockTo, active = not panel._nisHidden }
-        geometry(record, panel.root)
-        -- A disabled shell has not yet chosen its ribbon-relative position.
+        geometry(record, panel.root, panel._classicMode)
+        -- A disabled shell has not yet chosen its default floating position.
         record.pendingX = panel._nisAutoX or nil
         record.pendingY = panel._nisAutoY or nil
         state.panels[options.id] = record
@@ -239,7 +267,7 @@ function Persistence.setActive(panel, active, groups)
     if not panelID then return false end
     local record = state.panels[panelID]
     if set(record, "active", active) then flush() end
-    if not active or panel._nisClassic then return false end
+    if not active then return false end
     panel._nisNativePending = record.native
     if record.group then
         restore(groups, { [record.group] = true })
@@ -248,11 +276,38 @@ function Persistence.setActive(panel, active, groups)
     return false
 end
 
+local function saveMemberPosition(member, root, classic)
+    local panelID = member._nisPersistenceID
+    return panelID and geometry(state.panels[panelID], root, classic) or false
+end
+
+local function saveModePosition(panel, group, panelID)
+    if not group then return geometry(state.panels[panelID], panel.root, panel._classicMode) end
+    local changed = false
+    for _, member in ipairs(group.members) do
+        changed = saveMemberPosition(member, panel.root, panel._classicMode) or changed
+    end
+    return changed
+end
+
+function Persistence.switchMode(panel, classic)
+    local panelID = panel._nisPersistenceID
+    if not panelID or panel._classicMode == classic then return end
+    local group = panel._nisGroup
+    if group and group._nisPositionMode == classic then return end
+    if group then group._nisPositionMode = classic end
+    local changed = false
+    if loaded(panel) and not panel._nisHidden and not busy(panel) then
+        changed = saveModePosition(panel, group, panelID)
+    end
+    if changed then flush() end
+    return position(state.panels[panelID], classic)
+end
+
 function Persistence.bounds(panel)
     local panelID = panel._nisPersistenceID
     if
-        panel._nisClassic
-        or WorldMap.isSuspended()
+        WorldMap.isSuspended()
         or not panelID
         or restoring
         or not loaded(panel)
@@ -284,27 +339,24 @@ function Persistence.bounds(panel)
     local changed = false
     if group then
         for _, memberID in ipairs(group.members) do
-            changed = geometry(state.panels[memberID], panel.root) or changed
+            changed = geometry(state.panels[memberID], panel.root, panel._classicMode) or changed
         end
     else
-        changed = geometry(record, panel.root)
+        changed = geometry(record, panel.root, panel._classicMode)
     end
     if changed then
         record.dockTo = nil
-        record.native, panel._nisNativePending = nil, nil
+        if not panel._classicMode then
+            record.native, panel._nisNativePending = nil, nil
+        end
         flush()
     end
 end
 
 function Persistence.capture(panel)
-    if panel._nisClassic or WorldMap.isSuspended() or restoring or not state or not loaded(panel) then
-        return
-    end
+    if WorldMap.isSuspended() or restoring or not state or not loaded(panel) then return end
     local group = panel._nisGroup
     if not group then return Persistence.bounds(panel) end
-    for _, member in ipairs(group.members) do
-        if member._nisClassic then return end
-    end
     local ids = {}
     for _, member in ipairs(group.members) do
         if busy(member) then return end
@@ -315,7 +367,7 @@ function Persistence.capture(panel)
     local record = state.panels[ids[1]]
     local saved = record.group and state.groups[record.group]
     for _, panelID in ipairs(saved and saved.members or ids) do
-        changed = geometry(state.panels[panelID], group.active.root) or changed
+        changed = geometry(state.panels[panelID], group.active.root, panel._classicMode) or changed
     end
     if changed then flush() end
 end
@@ -323,10 +375,10 @@ end
 -- Persist names and standalone bounds only, never native component handles.
 function Persistence.native(panel, snapshot)
     local panelID = panel._nisPersistenceID
-    if panel._nisClassic or WorldMap.isSuspended() or not panelID or restoring then return end
+    if WorldMap.isSuspended() or not panelID or restoring then return end
     local record = state.panels[panelID]
     local old = record.native
-    local changed = geometry(record, snapshot.free)
+    local changed = geometry(record, snapshot.free, panel._classicMode)
     local same = old
         and old.frame == snapshot.frame
         and old.index == snapshot.index
@@ -361,7 +413,7 @@ end
 
 function Persistence.detach(panel)
     local panelID = panel._nisPersistenceID
-    if panel._nisClassic or not panelID or restoring then return end
+    if not panelID or restoring then return end
     local record = state.panels[panelID]
     local group = record.group and state.groups[record.group]
     local changed = record.group ~= nil or record.dockTo ~= nil or record.native ~= nil
@@ -388,17 +440,19 @@ function Persistence.detach(panel)
         end
         state.groups[record.group] = nil
     end
-    record.group, record.dockTo, record.native = nil, nil, nil
-    panel._nisNativePending = nil
+    record.group, record.dockTo = nil, nil
+    if not panel._classicMode then
+        record.native, panel._nisNativePending = nil, nil
+    end
     panel._nisStandaloneClamp = nil
-    if loaded(panel) then changed = geometry(record, panel.root) or changed end
+    if loaded(panel) then changed = geometry(record, panel.root, panel._classicMode) or changed end
     if changed then flush() end
 end
 
 function Persistence.unregister(panel)
     local panelID = panel._nisPersistenceID
     if not panelID then return end
-    if not panel._nisClassic and not state.panels[panelID].native then Persistence.bounds(panel) end
+    if not state.panels[panelID].native then Persistence.bounds(panel) end
     live[panelID] = nil
     panel._nisPersistenceID = nil
 end

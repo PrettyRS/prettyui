@@ -3,7 +3,6 @@ local NisTabs = require("src/nis/tabs")
 local Persistence = require("src/nis/persistence")
 local Components = require("src/core/components")
 local sameComponent = Components.sameComponent
-local NativeInterfaceSettings = require("src/core/native_interface_settings")
 local WorldMap = require("src/core/world_map")
 local NisGroup = {}
 
@@ -33,10 +32,6 @@ end
 
 local function refreshMember(panel, group)
     if not loaded(panel) then return end
-    if panel._nisClassic then
-        Components.setHidden(panel.root, true)
-        return
-    end
 
     local active = panel == group.active and not panel._nisHidden
     if not active then
@@ -57,7 +52,7 @@ end
 local function refresh(group)
     -- Release every outgoing page before allocating the selected page's controls.
     for _, panel in ipairs(group.members) do
-        if not panel._nisClassic and loaded(panel) and (panel ~= group.active or panel._nisHidden) then
+        if loaded(panel) and (panel ~= group.active or panel._nisHidden) then
             panel:_SyncContent(false)
         end
     end
@@ -130,10 +125,6 @@ end
 
 local function updateStandalone(panel)
     if not loaded(panel) then return end
-    if panel._nisClassic then
-        Components.setHidden(panel.root, true)
-        return
-    end
     Components.setHidden(panel.root, panel._nisHidden == true)
     panel:_LayoutBody()
     panel:_SyncContent(not panel._nisHidden)
@@ -154,7 +145,7 @@ function NisGroup.clearPreview(source)
     if source ~= nil and previewSource ~= source then return end
     local target = previewTarget
     previewTarget, previewSource = nil, nil
-    if loaded(target) and not target._nisClassic then
+    if loaded(target) then
         local group = target._nisGroup
         target._nisTabs:Refresh(group and group.members or nil, group and group.active or target)
     end
@@ -261,7 +252,6 @@ end
 function NisGroup.reorder(panel, pointerX)
     local group = panel._nisGroup
     if not group or group.active ~= panel or not loaded(panel) then return false end
-    if NativeInterfaceSettings.isLocked() then return false end
     for _, member in ipairs(group.members) do
         if member.locked then return false end
     end
@@ -315,8 +305,7 @@ end
 -- Activation is not a layout gesture: it can group panels while locked.
 function NisGroup.dockOverlapping(source)
     if
-        source._nisClassic
-        or source._nisGroup
+        source._nisGroup
         or source._nisNative
         or source._nisNativePending
         or WorldMap.isSuspended()
@@ -329,7 +318,6 @@ function NisGroup.dockOverlapping(source)
     for target in pairs(panels) do
         if
             target ~= source
-            and not target._nisClassic
             and visible(target, true)
             and not target.dragState
             and not target._nisTabPress

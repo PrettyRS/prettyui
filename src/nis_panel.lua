@@ -19,7 +19,7 @@ local NisGroup = require("src/nis/group")
 local NisTabs = require("src/nis/tabs")
 local NisPersistence = require("src/nis/persistence")
 local NisNative = require("src/nis/native")
-local RibbonBar = require("src/ribbon_bar")
+local ClassicLock = require("src/nis/classic_lock")
 local clamp = require("src/core/math").clamp
 local WorldMap = require("src/core/world_map")
 
@@ -54,10 +54,38 @@ local function loaded(self)
     return self.root ~= nil and ui.Interfaces:GetInterface(self.interfaceID) ~= nil
 end
 
+local function validToggleButton(button)
+    return button == nil or button._prettyuiRibbonButton == true and button.root ~= nil
+end
+
+function NisPanel:_SyncToggleButton()
+    if self._toggleButton then self._toggleButton:SetActive(self:IsActive()) end
+end
+
+function NisPanel:_DetachToggleButton(button)
+    if self._toggleButton == button then self._toggleButton = nil end
+end
+
+function NisPanel:SetToggleButton(button)
+    assert(not self._destroyed and not self._destroying, "PrettyUI: cannot associate a destroyed NisPanel")
+    assert(validToggleButton(button), "PrettyUI: NisPanel toggleButton must be a live RibbonButton")
+    if self._toggleButton == button then
+        self:_SyncToggleButton()
+        return
+    end
+    local previous = self._toggleButton
+    if previous and previous._nisPanels then previous._nisPanels[self] = nil end
+    self._toggleButton = button
+    if button then
+        button._nisPanels = button._nisPanels or setmetatable({}, { __mode = "k" })
+        button._nisPanels[self] = true
+        self:_SyncToggleButton()
+    end
+end
+
 local function placeInitial(self)
     if
         not (self._nisAutoX or self._nisAutoY)
-        or self._nisClassic
         or self._nisHidden
         or self._nisTopLevelHidden
         or WorldMap.isSuspended()
@@ -68,7 +96,8 @@ local function placeInitial(self)
     self._nisAutoX, self._nisAutoY = nil, nil
     if self._nisGroup or self._nisNative or self._nisNativePending then return end
     local root = self.root
-    local x, y = RibbonBar.panelPosition(self.parent, root.width, root.height)
+    local x = math.min(80, math.max(0, self.parent.width - root.width))
+    local y = math.min(80, math.max(0, self.parent.height - root.height))
     local pos = root.position
     root:SetPos(
         autoX and x or pos.x,
@@ -154,77 +183,6 @@ function NisPanel:_ReleaseContent()
     if problem ~= nil then error(problem, 0) end
 end
 
-function NisPanel:_SetClassicHost(host)
-    if host == self._nisClassicHost and (host ~= nil or self._scroll == nil) then return end
-    -- Finish the outgoing page before changing its host. Even a failing
-    -- cleanup must clear ownership without mounting a replacement.
-    local ok, problem = pcall(self._ReleaseContent, self)
-    self._nisClassicHost, self._nisClassicHostInterfaceID = nil, nil
-    if not ok then error(problem, 0) end
-    if host == nil or not self._nisClassic or self._nisHidden or self._destroyed then return end
-    local hostInterfaceID = host.interfaceID
-    if ui.Interfaces:GetInterface(hostInterfaceID) == nil then return end
-    self._nisClassicHost, self._nisClassicHostInterfaceID = host, hostInterfaceID
-    ok, problem = pcall(self._SyncContent, self, true)
-    if not ok then
-        self._nisClassicHost, self._nisClassicHostInterfaceID = nil, nil
-        error(problem, 0)
-    end
-end
-
-local function classicState(self)
-    local snapshot = NisNative.remember(self) or self._nisNativePending
-    local native
-    if snapshot then
-        local free = snapshot.free
-        native = {
-            frame = snapshot.frame,
-            frames = { table.unpack(snapshot.frames) },
-            index = snapshot.index,
-            beforeNative = snapshot.beforeNative,
-            selected = snapshot.selected,
-            free = { x = free.x, y = free.y, width = free.width, height = free.height },
-        }
-    end
-    return { contentReady = self._contentReady, native = native }
-end
-
-function NisPanel:_SetClassicMode(enabled)
-    if enabled ~= true then
-        local ok, problem = pcall(self._SetClassicHost, self, nil)
-        self._nisClassic = false
-        self._nisClassicState = nil
-        self:_CreateDragBounds()
-        if not ok then error(problem, 0) end
-        return
-    end
-    self._nisClassic = true
-    local saved = self._nisClassicState
-    if saved and saved.suspended then return end
-    saved = saved or classicState(self)
-    self._nisClassicState = saved
-    saved.suspended = true
-    self:_CancelDrag()
-    if self.resize then
-        self.resize:Cancel()
-        self.resize:SetEnabled(false)
-    end
-    if self.dragBounds then
-        self.dragBounds:Destroy()
-        self.dragBounds = nil
-    end
-    local ok, problem = pcall(self._SetClassicHost, self, nil)
-    NisGroup.clearPanel(self)
-    NisNative.detach(self)
-    self._nisNativePending = saved.native
-    if loaded(self) then
-        Components.setHidden(self.root, true)
-        self:_SyncChrome()
-        self:_SyncOverlays(true)
-    end
-    if not ok then error(problem, 0) end
-end
-
 local function discardBuildingOverlay(self, component)
     local overlay = self.overlays[component]
     if not overlay then return end
@@ -235,13 +193,7 @@ local function discardBuildingOverlay(self, component)
 end
 
 function NisPanel:_SyncContent(visible)
-    local host = self._nisClassicHost
-    if not self._nisClassic and self.surface then host = self.surface.container end
-    if self._nisClassic then
-        visible = host ~= nil
-            and not self._nisHidden
-            and ui.Interfaces:GetInterface(self._nisClassicHostInterfaceID) ~= nil
-    end
+    local host = self.surface.container
     if not visible then
         self:_ReleaseContent()
         return
@@ -260,9 +212,8 @@ function NisPanel:_SyncContent(visible)
     self._buildingContent = true
     self._buildingOverlays = {}
     local scrollY = self.scrollY or 0
-    local classic = self._nisClassic == true
-    local parentContext = Tooltip.getContext(self._nisClassic and host or self.parent)
-    local tooltipParent = parentContext and parentContext.parent or (self._nisClassic and host or self.parent)
+    local parentContext = Tooltip.getContext(self.parent)
+    local tooltipParent = parentContext and parentContext.parent or self.parent
     local ok, problem = pcall(function()
         self._contentHost, self._contentHostInterfaceID = host, host.interfaceID
         Scroll.attach(self, host, {
@@ -277,20 +228,8 @@ function NisPanel:_SyncContent(visible)
             parentContext = parentContext,
             overlayParent = tooltipParent,
             ownerWindow = self,
-            isVisible = function()
-                if classic then
-                    return self._nisClassicHost == host
-                        and not self._nisHidden
-                        and not WorldMap.isSuspended()
-                        and ui.Interfaces:GetInterface(self._nisClassicHostInterfaceID) ~= nil
-                end
-                return not self._nisClassic and self.root.hidden ~= true
-            end,
+            isVisible = function() return self.root.hidden ~= true end,
             position = function(scrollRoot)
-                if classic then
-                    local hostX, hostY = parentContext.position(host)
-                    return hostX + (scrollRoot.x or 0), hostY + (scrollRoot.y or 0)
-                end
                 local rootX, rootY = self.root.x or 0, self.root.y or 0
                 if parentContext then
                     rootX, rootY = parentContext.position(self.root)
@@ -334,22 +273,28 @@ function NisPanel:_SyncContent(visible)
     self._buildingOverlays = nil
 end
 
+function NisPanel:_HeaderHeight()
+    if self._nisNative or self.locked then return 0 end
+    return HEADER_HEIGHT
+end
+
+function NisPanel:_HeaderDragWidth()
+    return math.max(0, self.root.width - CLOSE_SIZE)
+end
+
 function NisPanel:_SyncDragLayer()
     if not loaded(self) or self.dragLayer == nil then return end
     local capture = self.dragState and self.dragState.capture == self.dragLayer and self.dragState.captureExpanded
-    local visible = not self._nisClassic
-        and (
-            capture
-            or not self._nisNative
-                and self.root.hidden ~= true
-                and not self.locked
-                and (not self._nisGroup or self._nisGroup.active == self)
-        )
+    local visible = capture
+        or not self._nisNative
+            and self.root.hidden ~= true
+            and not self.locked
+            and (not self._nisGroup or self._nisGroup.active == self)
     Components.setHidden(self.dragLayer, not visible)
     self.dragLayer.enabled = visible
     if visible and not capture then
         self.dragLayer:SetPos(self.root.x, self.root.y)
-        self.dragLayer:SetSize(self.root.width - CLOSE_SIZE, HEADER_HEIGHT)
+        self.dragLayer:SetSize(self:_HeaderDragWidth(), self:_HeaderHeight())
     end
     if visible then self.dragLayer:MoveToFront() end
 end
@@ -357,13 +302,6 @@ end
 function NisPanel:_SyncOverlays(hidden)
     if not loaded(self) then return end
     local shellHidden = hidden
-    if self._nisClassic then
-        hidden = self._nisClassicHost == nil
-            or self._nisHidden
-            or WorldMap.isSuspended()
-            or ui.Interfaces:GetInterface(self._nisClassicHostInterfaceID) == nil
-        shellHidden = true
-    end
     for component, overlay in pairs(self.overlays) do
         if ui.Interfaces:GetInterface(overlay.interfaceID) ~= nil then
             if not hidden and overlay.layout then overlay.layout() end
@@ -375,8 +313,7 @@ function NisPanel:_SyncOverlays(hidden)
     self:_SyncDragLayer()
     if self.resize then
         self.resize:SetEnabled(
-            not self._nisClassic
-                and not self._nisNative
+            not self._nisNative
                 and not self.locked
                 and not shellHidden
                 and self.dragState == nil
@@ -385,6 +322,7 @@ function NisPanel:_SyncOverlays(hidden)
         )
         self.resize:Refresh()
     end
+    ClassicLock.sync()
 end
 
 function NisPanel:_RegisterOverlay(component, isVisible, layout)
@@ -402,38 +340,50 @@ end
 
 function NisPanel:_SyncChrome()
     if not loaded(self) then return end
-    local visible = not self._nisClassic and not self._nisNative and not self.locked and self.root.hidden ~= true
-    Components.setHidden(self.headerLeft, not visible)
-    Components.setHidden(self.headerRight, not visible)
-    Components.setHidden(self.headerTop, not visible or self.root.width == MIN_WIDTH)
-    Components.setHidden(self.headerFill, not visible or self.root.width == MIN_WIDTH)
-    Components.setHidden(self.closeButton, not visible)
-    if visible then
+    local headerVisible = not self._nisNative and self.root.hidden ~= true and not self.locked
+    local closeVisible = headerVisible
+    Components.setHidden(self.headerLeft, not headerVisible)
+    Components.setHidden(self.headerRight, not headerVisible)
+    Components.setHidden(self.headerTop, not headerVisible or self.root.width == MIN_WIDTH)
+    Components.setHidden(self.headerFill, not headerVisible or self.root.width == MIN_WIDTH)
+    Components.setHidden(self.closeButton, not closeVisible)
+    if headerVisible then
         self.headerLeft:MoveToFront()
         self.headerRight:MoveToFront()
         self.headerTop:MoveToFront()
         self.headerFill:MoveToFront()
-        self.closeButton:MoveToFront()
     end
-    self.closeButton.enabled = visible
+    if closeVisible then self.closeButton:MoveToFront() end
+    self.closeButton.enabled = closeVisible
     self:_SyncDragLayer()
 end
 
 function NisPanel:_SetLocked(value)
     local locked = value ~= false
-    if locked == self.locked then return end
-    if locked and not WorldMap.isSuspended() then
+    local classicMode = NativeInterfaceSettings.isClassicUI()
+    if locked == self.locked and classicMode == self._classicMode then return end
+    local lockChanged = locked ~= self.locked
+    if WorldMap.isSuspended() then
+        self.locked = locked
+        return
+    end
+    local modeChanged = classicMode ~= self._classicMode
+    if modeChanged and classicMode then NisNative.modeChanged(self, true) end
+    local x, y
+    if modeChanged then
+        x, y = NisPersistence.switchMode(self, classicMode)
+    end
+    self.locked, self._classicMode = locked, classicMode
+    if x and y and loaded(self) and not self._nisNative then
+        self:_ApplyRect(x, y, self.root.width, self.root.height)
+    end
+    if lockChanged and locked then
         self:_CancelDrag()
         NisGroup.clearPanel(self)
     end
-    self.locked = locked
-    NisNative.lockChanged(self, locked)
-    if WorldMap.isSuspended() or not loaded(self) then return end
-    if self._nisClassic then
-        self:_SyncChrome()
-        self:_SyncOverlays(false)
-        return
-    end
+    if modeChanged and not classicMode then NisNative.modeChanged(self, false) end
+    NisNative.lockChanged(self)
+    if not loaded(self) then return end
     self:_LayoutBody()
     self:RefreshRowBackgrounds()
     self:_SyncChrome()
@@ -441,17 +391,17 @@ function NisPanel:_SetLocked(value)
     if self._nisTabs and self._nisGroup and self._nisGroup.active == self then
         self._nisTabs:Refresh(self._nisGroup.members, self)
     end
-    self:_NotifyBoundsChange()
+    self:_NotifyBoundsChange(modeChanged)
 end
 
 local function rememberBodyLayout(self)
     self._bodyWidth, self._bodyHeight = self.root.width, self.root.height
     self._bodyGrouped, self._bodyNative = self._nisGroup ~= nil, self._nisNative ~= nil
-    self._bodyLocked = self.locked
+    self._bodyLocked, self._bodyClassic = self.locked, self._classicMode
 end
 
 function NisPanel:_LayoutBody()
-    if self._nisClassic or not loaded(self) then return end
+    if not loaded(self) then return end
     if self._nisNative then
         self.root.clickthrough = false
         for _, key in ipairs(FRAME_PARTS) do
@@ -463,8 +413,9 @@ function NisPanel:_LayoutBody()
         Components.setHidden(self.bottomRightHit, true)
         Components.setHidden(self.bottomHit, true)
         if self._tabGapHit then Components.setHidden(self._tabGapHit, true) end
-        self.surface.container:SetPos(0, 0)
-        self.surface.container:SetSize(0, 0, 1, 1)
+        local header = self:_HeaderHeight()
+        self.surface.container:SetPos(0, header)
+        self.surface.container:SetSize(0, -header, 1, 1)
         if self._scroll then self._scroll:SetSize(0, 0, 1, 1) end
         self._nisTabs:Refresh(nil)
         rememberBodyLayout(self)
@@ -488,7 +439,7 @@ function NisPanel:_LayoutBody()
     -- Corner artwork extends into the content; only its four-unit edges block input.
     self.surface.bottomLeft.clickthrough = true
     self.surface.bottomRight.clickthrough = true
-    local header = self.locked and 0 or HEADER_HEIGHT
+    local header = self:_HeaderHeight()
     if grouped and self._tabGapHit == nil then
         self._tabGapHit = Components.new(ui.Layer, self.root)
         self._tabGapHit:SetSize(-BORDER * 2, BORDER, 1.0)
@@ -496,7 +447,7 @@ function NisPanel:_LayoutBody()
     end
     if self._tabGapHit then
         self._tabGapHit:SetPos(BORDER, header)
-        Components.setHidden(self._tabGapHit, not grouped or self.locked)
+        Components.setHidden(self._tabGapHit, not grouped or header == 0)
     end
     local top = header + BORDER
     local contentTop =
@@ -568,6 +519,7 @@ function NisPanel:_ApplyRectSingle(x, y, width, height)
         or self._bodyGrouped ~= (self._nisGroup ~= nil)
         or self._bodyNative ~= (self._nisNative ~= nil)
         or self._bodyLocked ~= self.locked
+        or self._bodyClassic ~= self._classicMode
     then
         self:_LayoutBody()
         self:RefreshRowBackgrounds()
@@ -593,8 +545,7 @@ end
 
 function NisPanel:_NotifyBoundsChange(preserveNative)
     if
-        self._nisClassic
-        or WorldMap.isSuspended()
+        WorldMap.isSuspended()
         or not loaded(self)
         or self._updatingBounds
         or self.dragState
@@ -612,7 +563,6 @@ function NisPanel:_NotifyBoundsChange(preserveNative)
 end
 
 function NisPanel:SetSize(width, height)
-    if self._nisClassic then return end
     self:_CancelDrag()
     if self.resize then self.resize:Cancel() end
     if self._nisNative then return end -- The native frame owns docked dimensions.
@@ -635,10 +585,7 @@ end
 function NisPanel:_FitContent()
     self:SetSize(
         self.width,
-        self.contentHeight
-            + (self.locked and 0 or HEADER_HEIGHT)
-            + BORDER * 2
-            + (self._nisGroup and NisTabs.HEIGHT or 0)
+        self.contentHeight + self:_HeaderHeight() + BORDER * 2 + (self._nisGroup and NisTabs.HEIGHT or 0)
     )
     self:RefreshRowBackgrounds()
 end
@@ -667,12 +614,13 @@ function NisPanel:IsActive()
     return not self._destroyed and not self._nisHidden
 end
 
-local function setModernActive(self, active)
+local function setActive(self, active)
     if active == self:IsActive() then return end
     self:_CancelDrag()
     if self.resize then self.resize:Cancel() end
     if active then
         self._nisHidden = false
+        self:_SyncToggleButton()
         local restored = NisPersistence.setActive(self, true, NisGroup)
         if not restored and self._nisInactiveGroup then
             restored = NisGroup.resume(self, self._nisInactiveGroup)
@@ -682,7 +630,6 @@ local function setModernActive(self, active)
             NisNative.register(self, true)
         end
         self._nisInactiveGroup, self._nisInactiveNative = nil, nil
-        RibbonBar.sync(self)
         self:Show()
         if not restored then NisGroup.dockOverlapping(self) end
         NisPersistence.capture(self)
@@ -692,6 +639,7 @@ local function setModernActive(self, active)
     self._nisInactiveGroup = NisGroup.snapshot(self)
     self._nisInactiveNative = NisNative.remember(self) or self._nisNativePending
     self._nisHidden = true
+    self:_SyncToggleButton()
     NisPersistence.setActive(self, false, NisGroup)
     local ok, problem = pcall(self._ReleaseContent, self)
     NisNative.detach(self)
@@ -703,66 +651,17 @@ local function setModernActive(self, active)
         self:_SyncOverlays(true)
         self:_NotifyBoundsChange()
     end
-    RibbonBar.sync(self)
     if not ok then error(problem, 0) end
 end
 
 function NisPanel:SetActive(active)
     if not loaded(self) or self._destroyed then return end
-    active = active == true
-    if self._nisClassic then
-        if active then
-            if self._nisHidden then
-                self._nisHidden = false
-                NisPersistence.setActive(self, true, NisGroup)
-                self._nisNativePending = self._nisNativePending or self._nisInactiveNative
-            end
-            RibbonBar.sync(self)
-            return RibbonBar.selectClassic(self, false)
-        end
-        if self._nisHidden then
-            if RibbonBar.isClassicSelected(self) then
-                return RibbonBar.selectClassic(self, true)
-            end
-            return
-        end
-        NisPersistence.capture(self)
-        self._nisInactiveGroup = NisGroup.snapshot(self) or self._nisInactiveGroup
-        self._nisInactiveNative = NisNative.remember(self) or self._nisNativePending or self._nisInactiveNative
-        self._nisHidden = true
-        NisPersistence.setActive(self, false, NisGroup)
-        local ok, problem = pcall(self._ReleaseContent, self)
-        if RibbonBar.isClassicSelected(self) then
-            local collapsed, failure = pcall(RibbonBar.selectClassic, self, true)
-            if not collapsed and ok then
-                ok, problem = false, failure
-            end
-        end
-        if self._nisClassicHost ~= nil then
-            local released, failure = pcall(self._SetClassicHost, self, nil)
-            if not released and ok then
-                ok, problem = false, failure
-            end
-        end
-        NisNative.detach(self)
-        NisGroup.clearPanel(self)
-        NisGroup.undock(self)
-        if loaded(self) then
-            Components.setHidden(self.root, true)
-            self:_SyncChrome()
-            self:_SyncOverlays(true)
-        end
-        RibbonBar.sync(self)
-        if not ok then error(problem, 0) end
-        return
-    end
-    return setModernActive(self, active)
+    return setActive(self, active == true)
 end
 
 function NisPanel:Show()
     if not loaded(self) then return end
     if self._nisHidden then return self:SetActive(true) end
-    if self._nisClassic then return RibbonBar.selectClassic(self, false) end
     if self:_SyncTopLevelVisibility() then return end
     self._nisHidden = false
     if self._nisNative then
@@ -806,21 +705,23 @@ function NisPanel:Destroy()
     if self._destroyed or self._destroying then return end
     self._destroying = true
     self._contentReady = false
-    local ok, problem = pcall(RibbonBar.unregister, self)
-    self._nisClassicHost, self._nisClassicHostInterfaceID = nil, nil
-    local released, releaseProblem = pcall(self._ReleaseContent, self)
-    if not released and ok then
-        ok, problem = false, releaseProblem
+    local toggleButton = self._toggleButton
+    self._toggleButton = nil
+    if toggleButton then
+        if toggleButton._nisPanels then toggleButton._nisPanels[self] = nil end
+        toggleButton:SetActive(false)
     end
+    local ok, problem = pcall(self._ReleaseContent, self)
     WorldMap.unwatch(self)
     self:_CancelDrag()
     NisNative.detach(self)
     NisPersistence.unregister(self)
     self._destroyed = true
     NisGroup.unregister(self)
-    NativeInterfaceSettings.unwatchLock(self)
-    NativeInterfaceSettings.unwatchTransparency(self)
     Snap.unregister(self)
+    NativeInterfaceSettings.unwatchMovementLock(self)
+    NativeInterfaceSettings.unwatchTransparency(self)
+    ClassicLock.unregister(self)
     if self.resize then
         self.resize:Destroy()
         self.resize = nil
@@ -853,7 +754,6 @@ function NisPanel:Destroy()
     self.surface = nil
     self.overlays = {}
     self._nisInactiveGroup, self._nisInactiveNative = nil, nil
-    self._nisClassicState = nil
     if not ok then error(problem, 0) end
 end
 
@@ -887,7 +787,6 @@ end
 NisDrag.install(NisPanel)
 
 function NisPanel:DockTo(target)
-    if self._nisClassic then return false end
     self:_CancelDrag()
     if type(target) == "table" and target.root then
         if target._nisNative then return NisNative.dock(self, target._nisNative) end
@@ -897,24 +796,22 @@ function NisPanel:DockTo(target)
 end
 
 function NisPanel:Undock()
-    if self._nisClassic then return end
     self:_CancelDrag()
-    NisNative.detach(self)
+    if not self._classicMode then NisNative.detach(self) end
     self._nisInactiveGroup, self._nisInactiveNative = nil, nil
     NisGroup.undock(self)
     NisPersistence.detach(self)
 end
 
 function NisPanel:SelectTab()
-    if self._nisClassic then return self:Show() end
     if self._nisNative then return NisNative.select(self) end
     NisGroup.select(self)
 end
 
 function NisPanel:_CreateDragBounds()
-    if self.dragBounds or self._nisClassic or not loaded(self) then return end
+    if self.dragBounds or not loaded(self) then return end
     self.dragBounds = DragBounds.new(self.parent, self.root, function()
-        if self._nisClassic or not loaded(self) then return end
+        if not loaded(self) then return end
         if WorldMap.isSuspended() or self._nisTopLevelHidden or NisGroup.boundsChanged(self) then return end
         self:_SyncDragLayer()
         if self._scroll then self._scroll:_LayoutThumbDrag() end
@@ -977,10 +874,7 @@ function NisPanel:_SyncTopLevelVisibility()
         NisNative.sync(self)
         return false
     end
-    local visible = not self._nisClassic
-        and not self._nisHidden
-        and not self._nisNativeDeferred
-        and (not self._nisGroup or self._nisGroup.active == self)
+    local visible = not self._nisHidden and (not self._nisGroup or self._nisGroup.active == self)
     Components.setHidden(self.root, not visible)
     self.root.enabled = enabled
     self:_LayoutBody()
@@ -994,7 +888,7 @@ end
 local function buildPanel(parent, options, policy)
     local self = setmetatable({}, NisPanel)
     self.parent = parent
-    self._nisClassic = NativeInterfaceSettings.isClassicUI()
+    self._classicMode = NativeInterfaceSettings.isClassicUI()
     self.minWidth = dimension(options.minWidth, MIN_WIDTH, MIN_WIDTH)
     self.minHeight = dimension(options.minHeight, MIN_HEIGHT, MIN_HEIGHT)
     self.maxWidth = options.maxWidth and dimension(options.maxWidth, self.minWidth, self.minWidth)
@@ -1005,6 +899,7 @@ local function buildPanel(parent, options, policy)
     self.tabText = options.tabText
     self.transparencyScale = 1
     self.locked = true
+    self.respectInterfaceLock = true
     self._nisHidden = options.active == false
     self._nisAutoX = options.x == nil and options.xAnchor == nil
     self._nisAutoY = options.y == nil and options.yAnchor == nil
@@ -1042,7 +937,7 @@ local function buildPanel(parent, options, policy)
     })
     self.surface = surface
     self.root = surface.root
-    Components.setHidden(self.root, self._nisHidden or self._nisClassic)
+    Components.setHidden(self.root, self._nisHidden)
     self.interfaceID = surface.interfaceID
     self._shellInterfaceID = self.interfaceID
     self.width, self.height = self.root.width, self.root.height
@@ -1127,9 +1022,9 @@ local function buildPanel(parent, options, policy)
             and type(x) == "number"
             and type(y) == "number"
             and x >= 0
-            and x < self.root.width - CLOSE_SIZE
+            and x < self:_HeaderDragWidth()
             and y >= 0
-            and y < HEADER_HEIGHT
+            and y < self:_HeaderHeight()
         then
             self:_BeginDrag(component, x, y)
         end
@@ -1166,7 +1061,7 @@ local function buildPanel(parent, options, policy)
     nextResizeID = nextResizeID + 1
     self._resizeHookID = "prettyui_nis_panel_parent_" .. nextResizeID
     parent:Subscribe(ui.Hook.ONRESIZE, self._resizeHookID, function()
-        if WorldMap.isSuspended() or self._nisClassic or self:_SyncTopLevelVisibility() then return true end
+        if WorldMap.isSuspended() or self:_SyncTopLevelVisibility() then return true end
         self:_CheckDragEnvironment()
         if self.resize then self.resize:Cancel() end
         return true
@@ -1178,8 +1073,7 @@ local function buildPanel(parent, options, policy)
         maxWidth = self.maxWidth,
         maxHeight = self.maxHeight,
         isVisible = function()
-            return not self._nisClassic
-                and not self._nisNative
+            return not self._nisNative
                 and not self.locked
                 and self.root.hidden ~= true
                 and self.dragState == nil
@@ -1214,7 +1108,8 @@ local function buildPanel(parent, options, policy)
     )
     Snap.register(self)
     NisGroup.register(self)
-    NativeInterfaceSettings.watchLock(self, function(locked) self:_SetLocked(locked) end)
+    ClassicLock.register(self)
+    NativeInterfaceSettings.watchMovementLock(self, NisPanel._SetLocked)
     self._lastBounds = { self.root.x, self.root.y, self.root.width, self.root.height }
     nextResizeID = nextResizeID + 1
     self._topLevelVisibilityID = "prettyui_nis_panel_visibility_" .. nextResizeID
@@ -1230,15 +1125,14 @@ local function buildPanel(parent, options, policy)
                 or self._nisTabPress and self._nisTabPress.component
             if capture then InterfaceMouse.EndCapture(capture) end
             if self.resize then self.resize:Cancel() end
-            if self.content then Tooltip.hideContextTooltips(self.content) end
+            ClassicLock.sync()
         elseif loaded(self) then
+            self:_SetLocked(self.locked)
+            local pendingPlacement = self._nisAutoX or self._nisAutoY
             if self:_SyncTopLevelVisibility() then return end
             self:_CancelDrag()
-            if self._nisClassic then
-                self:_SyncOverlays(false)
-                return
-            end
-            if not self._nisNative and self.dragBounds then self.dragBounds:Refresh() end
+            if self:_IsTopLevelVisible() then placeInitial(self) end
+            if not pendingPlacement and not self._nisNative and self.dragBounds then self.dragBounds:Refresh() end
             self:_LayoutBody()
             if self.root.hidden ~= true then self:_SyncContent(true) end
             self:_SyncChrome()
@@ -1247,14 +1141,14 @@ local function buildPanel(parent, options, policy)
     end)
     placeInitial(self)
     NisPersistence.register(self, options, NisGroup)
-    if not self._nisHidden and not self._nisClassic then NisNative.register(self) end
+    if not self._nisHidden then NisNative.register(self) end
     self._contentReady = true
     local ok, problem = pcall(function() self:_SyncContent(self.root.hidden ~= true) end)
     if not ok then
         pcall(self.Destroy, self)
         error(problem, 0)
     end
-    if not self._destroyed then RibbonBar.register(self) end
+    if options.toggleButton then self:SetToggleButton(options.toggleButton) end
     return self
 end
 
@@ -1267,7 +1161,9 @@ function NisPanel.new(parent, options)
             ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__GAME_AREA),
             "PrettyUI: NisPanel requires a loaded GAME_AREA; create it after the game UI is available"
         )
-    options = NisPersistence.prepare(options or {})
+    options = options or {}
+    assert(validToggleButton(options.toggleButton), "PrettyUI: NisPanel toggleButton must be a live RibbonButton")
+    options = NisPersistence.prepare(options)
     local policy =
         Components.checkContentParent(parent, options.categoryID == nil and DEFAULT_CATEGORY_OPTIONS or options)
     return Components.withBatch(parent, function()
