@@ -1,6 +1,7 @@
 local Tooltip = require("src/tooltip")
 local NisTabs = require("src/nis/tabs")
 local Persistence = require("src/nis/persistence")
+local NativeInterfaceSettings = require("src/core/native_interface_settings")
 local Components = require("src/core/components")
 local sameComponent = Components.sameComponent
 local WorldMap = require("src/core/world_map")
@@ -9,6 +10,9 @@ local NisGroup = {}
 local panels = setmetatable({}, { __mode = "k" })
 local nextOrder = 0
 local previewTarget, previewSource
+local MODE_EVENT_ID = "prettyui_nis_group_mode_restore"
+local pendingModePanels = setmetatable({}, { __mode = "k" })
+local modeRestoreListening = false
 
 local function loaded(panel)
     return panel and not panel._destroyed and panel.root ~= nil and ui.Interfaces:GetInterface(panel.interfaceID) ~= nil
@@ -108,6 +112,7 @@ end
 
 local function apply(group, x, y, width, height, notifyCallbacks)
     if group.applying then return end
+
     group.applying = true
     local updating = group.updating or {}
     group.updating = updating
@@ -302,12 +307,50 @@ function NisGroup.dock(source, target, notifyCallbacks, allowLocked)
     return true
 end
 
+local function stopModeRestore()
+    if not modeRestoreListening then return end
+    Event.Logic.Unsubscribe(MODE_EVENT_ID)
+    modeRestoreListening = false
+end
+
+local function restoreModeOverlaps()
+    if WorldMap.isSuspended() then return end
+    local classic = NativeInterfaceSettings.isClassicUI()
+    for panel in pairs(panels) do
+        if panel._classicMode ~= classic then return end
+    end
+    local queued = {}
+    for panel in pairs(pendingModePanels) do
+        pendingModePanels[panel] = nil
+        if classic and loaded(panel) and not panel._nisHidden then queued[#queued + 1] = panel end
+    end
+    stopModeRestore()
+    table.sort(queued, function(a, b) return a._nisOrder < b._nisOrder end)
+    for _, panel in ipairs(queued) do
+        if not panel._nisGroup and not panel._nisNative then NisGroup.dockOverlapping(panel, true, false) end
+    end
+    for _, panel in ipairs(queued) do
+        local pending = panel._nisNativePending
+        if type(pending) == "table" and pending.selected and panel._nisGroup then NisGroup.select(panel) end
+    end
+end
+
+function NisGroup.modeChanged(panel, classic)
+    pendingModePanels[panel] = classic and true or nil
+    if next(pendingModePanels) == nil then
+        stopModeRestore()
+    elseif not modeRestoreListening then
+        Event.Logic.Subscribe(MODE_EVENT_ID, restoreModeOverlaps)
+        modeRestoreListening = true
+    end
+end
+
 -- Activation is not a layout gesture: it can group panels while locked.
-function NisGroup.dockOverlapping(source)
+function NisGroup.dockOverlapping(source, allowPending, notifyCallbacks)
     if
         source._nisGroup
         or source._nisNative
-        or source._nisNativePending
+        or (source._nisNativePending and not allowPending)
         or WorldMap.isSuspended()
         or not visible(source, true)
     then
@@ -337,7 +380,7 @@ function NisGroup.dockOverlapping(source)
             end
         end
     end
-    if best then return NisGroup.dock(source, best, true, true) end
+    if best then return NisGroup.dock(source, best, notifyCallbacks, true) end
     return false
 end
 
@@ -371,6 +414,7 @@ function NisGroup.unregister(panel)
     NisGroup.clearPanel(panel)
     NisGroup.undock(panel)
     panels[panel] = nil
+    NisGroup.modeChanged(panel, false)
 end
 
 function NisGroup.apply(panel, x, y, width, height, notifyCallbacks)

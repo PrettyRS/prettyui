@@ -233,6 +233,29 @@ local function resolveDefaultDock(panelID, record, affected)
     return true
 end
 
+local function clearGroupForNative(panelID)
+    local record = state.panels[panelID]
+    local groupID = record and record.group
+    if not groupID then return false end
+    local group = state.groups[groupID]
+    record.group = nil
+    if not group then return true end
+    for index, memberID in ipairs(group.members) do
+        if memberID == panelID then
+            table.remove(group.members, index)
+            break
+        end
+    end
+    if group.active == panelID then group.active = group.members[1] end
+    if #group.members < 2 then
+        for _, memberID in ipairs(group.members) do
+            state.panels[memberID].group = nil
+        end
+        state.groups[groupID] = nil
+    end
+    return true
+end
+
 function Persistence.register(panel, options, groups)
     if options.id == nil then return end
     panel._nisPersistenceID = options.id
@@ -240,6 +263,9 @@ function Persistence.register(panel, options, groups)
     local changed = false
     local affected = {}
     local existing = state.panels[options.id]
+    if existing and existing.native and not NativeInterfaceSettings.isClassicUI() then
+        changed = clearGroupForNative(options.id)
+    end
     if existing and existing.group then affected[existing.group] = true end
     panel._nisNativePending = existing and existing.native
     if not state.panels[options.id] then

@@ -392,6 +392,7 @@ function NisPanel:_SetLocked(value)
         self._nisTabs:Refresh(self._nisGroup.members, self)
     end
     self:_NotifyBoundsChange(modeChanged)
+    if modeChanged then NisGroup.modeChanged(self, classicMode) end
 end
 
 local function rememberBodyLayout(self)

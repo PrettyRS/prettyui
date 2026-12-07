@@ -1,6 +1,6 @@
 local Settings = {}
 
-local GENERAL_OPTIONS = { "allowClassicMovement", "respectInterfaceLock" }
+local GENERAL_OPTIONS = { "allowClassicMovement", "respectInterfaceLock", "showClassicLockButton" }
 local DESCRIPTION_COLOUR = 0xB4A092FF
 local ROW_BACKGROUND_COLOURS = { 0x24211EFF, 0x2E2825FF }
 
@@ -11,6 +11,7 @@ local definitions = {
         default = true,
         text = "Follow native interface lock in modern UI mode",
     },
+    showClassicLockButton = { default = true, text = "Show Classic UI lock button" },
 }
 
 local values, watchers = {}, {}

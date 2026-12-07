@@ -64,6 +64,7 @@ Settings.load()
 expect(#views, 0, "loading preferences creates no UI")
 expect(Settings.get("allowClassicMovement"), false, "Classic movement defaults locked")
 expect(Settings.get("respectInterfaceLock"), true, "Modern lock following defaults enabled")
+expect(Settings.get("showClassicLockButton"), true, "Classic lock button defaults visible")
 
 local movementCalls = 0
 Settings.watch("movement-consumer", function(key)
@@ -84,6 +85,7 @@ expect(first.options.widthAnchor, 1, "settings view fills native width")
 expect(first.options.heightAnchor, 1, "settings view fills native height")
 expect(first.controls.movement:IsSelected("allowClassicMovement"), true, "mount reads saved Classic preference")
 expect(first.controls.movement:IsSelected("respectInterfaceLock"), true, "mount reads saved Modern preference")
+expect(first.controls.movement:IsSelected("showClassicLockButton"), true, "mount reads lock-button visibility")
 expect(first.backgroundRefreshes, 1, "mount paints row backgrounds")
 first.root.subscriptions[ui.Hook.ONRESIZE].callback()
 expect(first.refreshes, 1, "native resize refreshes the settings view")
@@ -91,11 +93,14 @@ expect(first.refreshes, 1, "native resize refreshes the settings view")
 first.controls.movement.options.onChange(nil, nil, "respectInterfaceLock", false)
 expect(database.respectInterfaceLock, false, "checkbox edits persist preferences")
 expect(movementCalls, 2, "checkbox edits notify movement consumers")
+first.controls.movement.options.onChange(nil, nil, "showClassicLockButton", false)
+expect(database.showClassicLockButton, false, "lock-button visibility persists from the checkbox")
+expect(movementCalls, 3, "lock-button visibility notifies preference watchers")
 local beforeSync = first.controls.movement.updates
 Settings.set("allowClassicMovement", false)
 expect(first.controls.movement:IsSelected("allowClassicMovement"), false, "global lock writes update mounted checkbox")
 expect(first.controls.movement.updates, beforeSync + 1, "global lock synchronizes exactly once")
-expect(movementCalls, 3, "checkbox synchronization does not recurse")
+expect(movementCalls, 4, "checkbox synchronization does not recurse")
 
 local replacementParent = { interfaceID = 11, destroyed = false }
 Settings.mount({ component = replacementParent })
@@ -111,6 +116,11 @@ expect(
     replacement.controls.movement:IsSelected("respectInterfaceLock"),
     false,
     "remount reads current Modern preference"
+)
+expect(
+    replacement.controls.movement:IsSelected("showClassicLockButton"),
+    false,
+    "remount reads current lock-button visibility"
 )
 local retiredUpdates = first.controls.movement.updates
 Settings.set("allowClassicMovement", true)
@@ -138,6 +148,7 @@ local RestartedSettings = require("src/settings")
 RestartedSettings.load()
 expect(RestartedSettings.get("allowClassicMovement"), false, "Classic preference survives restart")
 expect(RestartedSettings.get("respectInterfaceLock"), false, "Modern preference survives restart")
+expect(RestartedSettings.get("showClassicLockButton"), false, "lock-button visibility survives restart")
 RestartedSettings.unmount()
 
 print("settings_test: persistence and native mount lifecycle passed")

@@ -223,12 +223,6 @@ overlapping native windows rather than following native window occlusion.
 
 ### Plugin-owned reopening controls {#panel-reopening}
 
-In Classic Interface, one 18-unit lock control directly below the native
-world-map control toggles the same global movement lock as PrettyUI's SettingsLayer
-checkbox. It affects all PrettyUI windows and panels without changing the
-client's native lock. The global control remains reachable while locked; locked
-NisPanels hide their headers in both interface modes. The control is hidden in Modern.
-
 Plugins own panel visibility controls. A native ContentLayer is one suitable
 location. Enable it in `plugin.json`:
 

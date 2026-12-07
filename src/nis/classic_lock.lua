@@ -57,7 +57,10 @@ end
 function ClassicLock.sync()
     local owner = activeOwner()
     if button and (not button.root or ui.Interfaces:GetInterface(button.interfaceID) == nil) then destroyButton() end
-    local visible = owner ~= nil and NativeInterfaceSettings.isClassicUI() and not WorldMap.isSuspended()
+    local visible = owner ~= nil
+        and Settings.get("showClassicLockButton")
+        and NativeInterfaceSettings.isClassicUI()
+        and not WorldMap.isSuspended()
     if visible and (not button or not button.root or parent ~= owner.parent) then
         destroyButton()
         createButton(owner)

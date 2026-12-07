@@ -688,11 +688,14 @@ local function dock(panel, target, savedFree, insertion, tracing)
     group.attaching = true
     local success, problem = pcall(function()
         if created then createDockHost(group) end
+        stage = "member-detachment"
+        for _, member in ipairs(members) do
+            if member._nisGroup then NisGroup.undock(member) end
+            if not restoring then Persistence.detach(member) end
+        end
         stage = "member-attachment"
         for index, member in ipairs(members) do
             attachingMember = member
-            if member._nisGroup then NisGroup.undock(member) end
-            if not restoring then Persistence.detach(member) end
             attach(member, group, frees[index])
         end
         stage = "member-insertion"
@@ -880,9 +883,30 @@ syncLock = function(group)
     return true
 end
 
+local function restoreModeGroup(panel)
+    local panelGroup = panel._nisGroup
+    if not panelGroup then return false end
+    local hasPending, settled = false, true
+    for _, member in ipairs(panelGroup.members) do
+        hasPending = hasPending or member._nisNativePending ~= nil
+        settled = settled and member._classicMode == false
+    end
+    if not hasPending then return false end
+    if not settled then return true end
+    local members = { table.unpack(panelGroup.members) }
+    for _, member in ipairs(members) do
+        NisGroup.undock(member)
+    end
+    for _, member in ipairs(members) do
+        if member._nisNativePending then Native.register(member) end
+    end
+    return true
+end
+
 function Native.modeChanged(panel, classic)
     if not panel then return end
     if not classic then
+        if restoreModeGroup(panel) then return end
         if panel._nisNativePending then Native.register(panel) end
         return
     end
