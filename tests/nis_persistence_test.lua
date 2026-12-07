@@ -152,3 +152,28 @@ run("default docking and restart retain host bounds despite incompatible member 
     rect(source.root, 500, 100, 160, 420)
     rect(host.root, 500, 100, 430, 150)
 end)
+
+run("Classic and Modern retain independent floating positions", function(f)
+    local function mode(classic)
+        f.classicMode.value = classic and 1 or 0
+        f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
+    end
+
+    local panel = f:panel({ id = "mode-position", x = 120, y = 130, width = 300, height = 200 })
+    panel:_ApplyRect(140, 150, 300, 200)
+    panel:_NotifyBoundsChange()
+    mode(true)
+    rect(panel.root, 140, 150, 300, 200)
+    panel:_ApplyRect(420, 230, 300, 200)
+    panel:_NotifyBoundsChange()
+    mode(false)
+    rect(panel.root, 140, 150, 300, 200)
+    mode(true)
+    rect(panel.root, 420, 230, 300, 200)
+    panel:Destroy()
+    f:restart()
+    panel = f:panel({ id = "mode-position", x = 0, y = 0, width = 300, height = 200 })
+    rect(panel.root, 420, 230, 300, 200)
+    mode(false)
+    rect(panel.root, 140, 150, 300, 200)
+end)

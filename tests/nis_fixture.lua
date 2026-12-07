@@ -2,6 +2,8 @@
 local Fixture = {}
 
 function Fixture.new()
+    local oldNative = package.loaded["src/nis/native"]
+    if oldNative then oldNative.shutdown() end
     for name in pairs(package.loaded) do
         if name:match("^src/") or name == "tests/interface_fixture" then package.loaded[name] = nil end
     end
@@ -281,6 +283,7 @@ function Fixture.new()
         KeyDown = event("KeyDown"),
         WindowFocusChanged = event("WindowFocusChanged"),
         SettingsLayerReady = event("SettingsLayerReady"),
+        ContentLayerReady = event("ContentLayerReady"),
     }
     local locked, transparency = true, 0
     local classicMode = { value = 0 }
@@ -419,13 +422,14 @@ function Fixture.new()
         fire(hit, ui.Hook.ONRELEASE)
     end
     function f:restart()
+        local native = package.loaded["src/nis/native"]
+        if native then native.shutdown() end
         for _, name in ipairs({
             "src/nis_panel",
             "src/nis/group",
             "src/nis/drag",
             "src/nis/native",
             "src/nis/persistence",
-            "src/ribbon_bar",
         }) do
             package.loaded[name] = nil
         end
@@ -450,7 +454,7 @@ function Fixture.run(name, scenario)
     for _, panel in ipairs(f.panels) do
         panel:Destroy()
     end
-    require("src/ribbon_bar").Shutdown()
+    require("src/nis/native").shutdown()
     print("ok")
 end
 

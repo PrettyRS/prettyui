@@ -1,6 +1,5 @@
 -- Owns native Logic/Draw subscriptions and restoration-batch timing.
 local WorldMap = require("src/core/world_map")
-local NativeInterfaceSettings = require("src/core/native_interface_settings")
 
 local NativeRuntime = {}
 local IDLE_AUDIT_TICKS = 8
@@ -188,6 +187,7 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
     end
 
     local function updateGroup(group)
+        actions.syncLock(group)
         syncObservers(group)
         syncClientSort(group)
         -- A retired handle in the idle probe needs a rebind, not a detach.
@@ -237,7 +237,7 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
     end
 
     local function tick()
-        if WorldMap.isSuspended() or NativeInterfaceSettings.isClassicUI() then return end
+        if WorldMap.isSuspended() then return end
         Runtime.logicSequence = Runtime.logicSequence + 1
         -- Commit content visibility only after all due native members have rejoined.
         Runtime.restoringBatch = true
@@ -249,10 +249,8 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
                 or not ui.Interfaces:GetInterface(panel.interfaceID)
             then
                 pending[panel] = nil
-                actions.releaseDeferred(panel)
             elseif
                 Runtime.logicSequence >= pending[panel]
-                and not panel._nisClassic
                 and not panel.dragState
                 and not panel._nisTabPress
                 and not (panel.resize and panel.resize.dragState)
@@ -306,7 +304,7 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
     end
 
     local function beforeDraw()
-        if WorldMap.isSuspended() or NativeInterfaceSettings.isClassicUI() then return end
+        if WorldMap.isSuspended() then return end
         for index = #groups, 1, -1 do
             drawGroup(groups[index])
         end
