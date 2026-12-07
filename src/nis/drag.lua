@@ -17,7 +17,9 @@ local activePanel
 local EVENT_ID = "prettyui_nis_panel_drag"
 
 local function locked(panel)
-    return panel._nisClassic or WorldMap.isSuspended() or panel.locked or NativeInterfaceSettings.isLocked()
+    if WorldMap.isSuspended() or panel.locked then return true end
+    local native = panel._nisNative or panel._nisNativeTransaction or panel._nisTabPress and panel._nisTabPress.native
+    return native and NativeInterfaceSettings.isNativeEditingLocked()
 end
 
 local function scaleSetting()
@@ -145,10 +147,7 @@ local function contains(rect, x, y)
 end
 
 local function nisCandidate(panel, drag)
-    local candidate
-    if drag.snapshotValid ~= false or drag.spaces ~= nil then
-        candidate = NisGroup.candidate(panel, drag.pointerX, drag.pointerY)
-    end
+    local candidate = NisGroup.candidate(panel, drag.pointerX, drag.pointerY)
     local transaction = panel._nisTabTransaction
     if candidate and transaction then
         for _, member in ipairs(transaction.members) do
@@ -441,7 +440,12 @@ function NisDrag.install(NisPanel)
         if
             component == self.dragLayer
             and not retainExpanded
-            and (px < root.x or px >= root.x + root.width - 12 or py < root.y or py >= root.y + 12)
+            and (
+                px < root.x
+                or px >= root.x + self:_HeaderDragWidth()
+                or py < root.y
+                or py >= root.y + self:_HeaderHeight()
+            )
         then
             return false
         end
@@ -792,7 +796,7 @@ function NisDrag.install(NisPanel)
         }
         press.snapshot.tabBounds = {
             x = member.root.x + 4,
-            y = member.root.y + 16,
+            y = member.root.y + member:_HeaderHeight() + 4,
             width = math.min(member.root.width - 8, #press.snapshot.members * 40),
             height = 28,
         }

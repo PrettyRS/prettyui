@@ -203,7 +203,7 @@ function NisTabs.new(panel)
     self.root = Components.new(ui.Layer, panel.parent, {
         _categoryPolicy = Components.policyOf(panel.root),
     })
-    self.root:SetPos(panel.root.x + CORNER, panel.root.y + (panel.locked and 0 or 12) + CORNER)
+    self.root:SetPos(panel.root.x + CORNER, panel.root.y + panel:_HeaderHeight() + CORNER)
     self.root:SetSize(math.max(0, panel.root.width - CORNER * 2), NisTabs.HEIGHT)
     self.root.clickthrough = true
     self.root.alpha = 1
@@ -239,7 +239,7 @@ function NisTabs:Sync(hidden)
     end
     local root = self.panel.root
     local x = root.x + CORNER
-    local y = root.y + (self.panel.locked and 0 or 12) + CORNER
+    local y = root.y + self.panel:_HeaderHeight() + CORNER
     if self.root.x ~= x or self.root.y ~= y then self.root:SetPos(x, y) end
     local width = math.max(0, root.width - CORNER * 2)
     if not hidden and self.parts and self.bandWidth ~= width then
@@ -249,11 +249,7 @@ function NisTabs:Sync(hidden)
     end
     local height = math.max(0, math.min(NisTabs.HEIGHT, root.y + root.height - y))
     if self.root.width ~= width or self.root.height ~= height then self.root:SetSize(width, height) end
-    local visible = self.visible == true
-        and not hidden
-        and root.hidden ~= true
-        and root.enabled ~= false
-        and root.visibleGlobal ~= false
+    local visible = self.visible == true and not hidden and root.hidden ~= true and root.visibleGlobal ~= false
     Components.setHidden(self.root, not visible)
     if visible then self.root:MoveToFront() end
     for _, tab in ipairs(self.tabs) do
@@ -274,7 +270,7 @@ function NisTabs:Contains(parentX, parentY)
     if not loaded(self) or self.panel.root.hidden == true then return false end
     local root = self.panel.root
     local left = root.x + CORNER
-    local top = root.y + (self.panel.locked and 0 or 12) + CORNER
+    local top = root.y + self.panel:_HeaderHeight() + CORNER
     return parentX >= left
         and parentX < left + root.width - CORNER * 2
         and parentY >= top
@@ -503,7 +499,7 @@ function NisTabs:Refresh(members, active, previewPanel)
     active = active or members[1]
     local root = self.panel.root
     local bandWidth = math.max(0, root.width - CORNER * 2)
-    local bandY = (self.panel.locked and 0 or 12) + CORNER
+    local bandY = self.panel:_HeaderHeight() + CORNER
     if visible and sameStrip(self, members, active, previewPanel, bandWidth, bandY) then
         self:Sync(root.hidden == true)
         return

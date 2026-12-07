@@ -11,7 +11,7 @@ local Native = {}
 local groups, byFrame = {}, {}
 local pending = {} -- Panel -> earliest native logic sequence for restoration.
 local restoring = false
-local restorePending, finishGroup, finishRestoreBatch, Runtime
+local restorePending, finishGroup, finishRestoreBatch, Runtime, syncLock
 local nextHook = 0
 local art = Sprites.NIS_PANEL
 
@@ -38,13 +38,13 @@ local Preview = require("src/nis/native_preview").new(Host, View, {
 local saveGroup
 Runtime = require("src/nis/native_runtime").new(Host, View, Sort, Reconcile, Preview, groups, pending, {
     restorePending = function(panel) restorePending(panel) end,
-    releaseDeferred = function(panel) Native.releaseDeferred(panel) end,
     finishRestoreBatch = function() finishRestoreBatch() end,
     saveGroup = function(group) saveGroup(group) end,
     finishGroup = function(group) return finishGroup(group) end,
     detach = function(panel) return Native.detach(panel) end,
     select = function(panel) return Native.select(panel) end,
     sync = function(panel) return Native.sync(panel) end,
+    syncLock = function(group) return syncLock(group) end,
     warn = warn,
 })
 
@@ -147,7 +147,11 @@ local function candidateAt(host, px, py)
 end
 
 function Native.candidate(panel, x, y)
-    if WorldMap.isSuspended() or NativeInterfaceSettings.isClassicUI() or panel and panel._nisClassic then
+    if
+        NativeInterfaceSettings.isClassicUI()
+        or WorldMap.isSuspended()
+        or NativeInterfaceSettings.isNativeEditingLocked()
+    then
         return nil
     end
     if
@@ -398,28 +402,9 @@ local function abandonMember(group, panel)
     if not nativeOK then error(nativeError) end
 end
 
-function Native.releaseDeferred(panel)
-    if not panel or not panel._nisNativeDeferred then return end
-    panel._nisNativeDeferred = nil
-    if
-        panel._destroyed
-        or panel._destroying
-        or panel._nisHidden
-        or panel._nisClassic
-        or panel._nisNative
-        or panel._nisGroup
-        or not panel.root
-        or not ui.Interfaces:GetInterface(panel.interfaceID)
-    then
-        return
-    end
-    local ok, problem = pcall(panel.Show, panel)
-    if not ok then warn(problem) end
-end
 function Native.detach(panel)
     if panel and not restoring then
         panel._nisNativePending, panel._nisNativeActivating, pending[panel] = nil, nil, nil
-        Native.releaseDeferred(panel)
         Runtime.stop()
     end
     local binding = panel and panel._nisNative
@@ -466,7 +451,7 @@ function Native.detach(panel)
 end
 local function attach(panel, group, free)
     local binding = { group = group, free = free or freeRect(panel), tabs = {} }
-    if #group.members == 0 then group.locked = panel.locked end
+    if #group.members == 0 then group.locked = NativeInterfaceSettings.isNativeEditingLocked() end
     group.members[#group.members + 1] = panel
     group.bindings[panel] = binding
     panel._nisNative = binding
@@ -494,14 +479,11 @@ local function cachedRestoreHost(spec, area)
 end
 
 local function dockHost(panel, target, batched, tracing)
-    if NativeInterfaceSettings.isClassicUI() or panel and panel._nisClassic then
-        traceDockFailure(tracing, "classic", panel)
-        return nil
-    end
+    if NativeInterfaceSettings.isClassicUI() then return nil end
     if
         not panel
         or panel._nisNative
-        or panel.locked and not restoring
+        or (panel.locked or NativeInterfaceSettings.isNativeEditingLocked()) and not restoring
         or not panel.root
         or not ui.Interfaces:GetInterface(panel.interfaceID)
     then
@@ -585,8 +567,7 @@ end
 local function validDockMembers(panel, target, members, tracing)
     for _, member in ipairs(members) do
         if
-            member._nisClassic
-            or member._nisNative
+            member._nisNative
             or member.locked and not restoring
             or member._nisHidden
             or not member.root
@@ -601,8 +582,6 @@ local function validDockMembers(panel, target, members, tracing)
                     target,
                     "member",
                     Trace.panel(member),
-                    "classic",
-                    member._nisClassic,
                     "native",
                     member._nisNative ~= nil,
                     "locked",
@@ -709,11 +688,14 @@ local function dock(panel, target, savedFree, insertion, tracing)
     group.attaching = true
     local success, problem = pcall(function()
         if created then createDockHost(group) end
+        stage = "member-detachment"
+        for _, member in ipairs(members) do
+            if member._nisGroup then NisGroup.undock(member) end
+            if not restoring then Persistence.detach(member) end
+        end
         stage = "member-attachment"
         for index, member in ipairs(members) do
             attachingMember = member
-            if member._nisGroup then NisGroup.undock(member) end
-            if not restoring then Persistence.detach(member) end
             attach(member, group, frees[index])
         end
         stage = "member-insertion"
@@ -760,10 +742,6 @@ end
 
 function Native.dock(panel, target, savedFree, insertion)
     local tracing = not restoring and Trace.enabled(panel)
-    if WorldMap.isSuspended() or NativeInterfaceSettings.isClassicUI() or panel and panel._nisClassic then
-        traceDockFailure(tracing, "world-suspended-or-classic", panel)
-        return false
-    end
     return dock(panel, target, savedFree, insertion, tracing)
 end
 
@@ -853,9 +831,7 @@ finishRestoreBatch = function(onlyGroup)
     end
 end
 restorePending = function(panel)
-    if WorldMap.isSuspended() or NativeInterfaceSettings.isClassicUI() or panel._nisClassic then
-        return
-    end
+    if NativeInterfaceSettings.isClassicUI() or WorldMap.isSuspended() then return end
     local snapshot = panel._nisNativePending
     if not snapshot or panel._nisHidden or panel._nisTopLevelHidden or panel._nisGroup then return end
     restoring = true
@@ -873,47 +849,90 @@ restorePending = function(panel)
     restoring = false
     if ok and restored then
         panel._nisNativePending, panel._nisNativeActivating, pending[panel] = nil, nil, nil
-        panel._nisNativeDeferred = nil
     else
         if not ok then warn(restored) end
-        Native.releaseDeferred(panel)
     end
 end
 
-function Native.register(panel, activating, delayTicks)
-    if NativeInterfaceSettings.isClassicUI() or panel._nisClassic or not panel._nisNativePending then
+function Native.register(panel, activating)
+    if NativeInterfaceSettings.isClassicUI() then return end
+    if not panel._nisNativePending then return end
+    panel._nisNativeActivating = activating == true
+    pending[panel] = Runtime.logicSequence
+    Runtime.start()
+    restorePending(panel)
+end
+
+syncLock = function(group)
+    local locked = NativeInterfaceSettings.isNativeEditingLocked()
+    if group.locked == locked then return false end
+    group.locked, group.lockTransition = locked, true
+    if not WorldMap.isSuspended() then
+        finishNativeSort(group, nil, true)
+        local ok, problem = pcall(syncObservers, group)
+        if not ok then group.failure = problem end
+    end
+    for _, saved in ipairs(group.nativeRoots or {}) do
+        saved.baselineReset = true
+    end
+    for _, member in ipairs(group.members) do
+        for _, tab in ipairs(group.bindings[member].tabs) do
+            tab.shown = false
+        end
+    end
+    return true
+end
+
+local function restoreModeGroup(panel)
+    local panelGroup = panel._nisGroup
+    if not panelGroup then return false end
+    local hasPending, settled = false, true
+    for _, member in ipairs(panelGroup.members) do
+        hasPending = hasPending or member._nisNativePending ~= nil
+        settled = settled and member._classicMode == false
+    end
+    if not hasPending then return false end
+    if not settled then return true end
+    local members = { table.unpack(panelGroup.members) }
+    for _, member in ipairs(members) do
+        NisGroup.undock(member)
+    end
+    for _, member in ipairs(members) do
+        if member._nisNativePending then Native.register(member) end
+    end
+    return true
+end
+
+function Native.modeChanged(panel, classic)
+    if not panel then return end
+    if not classic then
+        if restoreModeGroup(panel) then return end
+        if panel._nisNativePending then Native.register(panel) end
         return
     end
-    panel._nisNativeActivating = activating == true
-    local delay = delayTicks or 0
-    if delay > 0 then panel._nisNativeDeferred = true end
-    pending[panel] = Runtime.logicSequence + delay
-    Runtime.start()
-    if delay == 0 then restorePending(panel) end
-end
-
-function Native.lockChanged(panel, locked)
     local binding = panel._nisNative
     if not binding then return end
     local group = binding.group
-    if group.locked ~= locked then
-        group.locked, group.lockTransition = locked, true
-        if not WorldMap.isSuspended() then
-            finishNativeSort(group, nil, true)
-            local ok, problem = pcall(syncObservers, group)
-            if not ok then group.failure = problem end
-        end
-        if group.nativeRoots then
-            for _, saved in ipairs(group.nativeRoots) do
-                saved.baselineReset = true
-            end
-        end
-        for _, member in ipairs(group.members) do
-            for _, tab in ipairs(group.bindings[member].tabs) do
-                tab.shown = false
-            end
+    local frames, snapshots = {}, {}
+    for _, host in pairs(group.frames) do
+        frames[#frames + 1] = host.spec.name
+    end
+    table.sort(frames)
+    for index, member in ipairs(group.members) do
+        snapshots[#snapshots + 1] = { member, Native.remember(member, frames, index) }
+    end
+    for _, transition in ipairs(snapshots) do
+        local member, snapshot = transition[1], transition[2]
+        if Native.detach(member) then
+            member._nisNativePending = snapshot
+            Persistence.native(member, snapshot)
         end
     end
+end
+
+function Native.lockChanged(panel)
+    local binding = panel._nisNative
+    if binding then syncLock(binding.group) end
 end
 
 function Native.select(panel)
@@ -926,6 +945,7 @@ function Native.select(panel)
     end
     if panel._nisTopLevelHidden then return false end
     if group.nativeSort then return false end
+    syncLock(group)
     local ok, selected = pcall(function()
         local changed = reconcile(group)
         if changed == nil then return false end
@@ -973,6 +993,7 @@ function Native.sync(panel)
     if not binding then return false end
     local group = binding.group
     if panel._nisTopLevelHidden or group.mapPaused and not mapReady(group) then return false end
+    syncLock(group)
     local ok, problem = pcall(function()
         if group.nativeSort then return end
         if reconcile(group) == nil then return end
@@ -1120,7 +1141,7 @@ function Native.snapshot(panel)
 end
 
 function Native.restore(panel, snapshot)
-    if not snapshot or panel._nisNative then return false end
+    if NativeInterfaceSettings.isClassicUI() or not snapshot or panel._nisNative then return false end
     if not Native.dock(panel, snapshot.frame, snapshot.free) then
         local restored = false
         for _, frame in ipairs(snapshot.frames) do
@@ -1157,7 +1178,6 @@ function Native.shutdown()
     Native.clearPreview()
     for panel in pairs(pending) do
         panel._nisNativePending = nil
-        panel._nisNativeDeferred = nil
         pending[panel] = nil
     end
     local complete = true
@@ -1173,6 +1193,7 @@ function Native.shutdown()
     end
     -- Shutdown restores native state, but keeps persisted named memberships.
     Runtime.shutdown()
+    WorldMap.unwatch(Native)
     return complete
 end
 

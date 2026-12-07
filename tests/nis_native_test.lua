@@ -252,6 +252,32 @@ run("native preview cancels cleanly; docking retains content and undocking resto
     assert(not scene.notes.body.hidden, "undock returns native content")
 end)
 
+run("grouped native drop detaches every source before native tab construction", function(f)
+    nativeScene(f)
+    local a = f:panel({ id = "group-a", tabText = "A", x = 100, y = 450 })
+    local b = f:panel({ id = "group-b", tabText = "B", x = 450, y = 450 })
+    local c = f:panel({ id = "group-c", tabText = "C", x = 800, y = 450 })
+    assert(b:DockTo(a) and c:DockTo(b))
+    a:SelectTab()
+
+    local newLayer = ui.Layer.new
+    ui.Layer.new = function(...)
+        if a._nisNative or b._nisNative or c._nisNative then
+            assert(not a._nisGroup and not b._nisGroup and not c._nisGroup, "source group must detach atomically")
+        end
+        return newLayer(...)
+    end
+    f:begin(a)
+    f:move(a, 650, 130)
+    assert(a.dragState.nativeTarget, "three-panel group shows a native preview")
+    f:release(a)
+    ui.Layer.new = newLayer
+
+    assert(a._nisNative and b._nisNative and c._nisNative, "previewed three-panel group commits on release")
+    assert(a._nisNative.group == b._nisNative.group and b._nisNative.group == c._nisNative.group)
+    assert(#a._nisNative.group.members == 3 and a._nisNative.group.active == a)
+end)
+
 run("native docking ignores both bounds of members across grouped copies and resizes", function(f)
     local scene = nativeScene(f)
     local panel = f:panel({ maxWidth = 300, maxHeight = 200, minHeight = 160 })

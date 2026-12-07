@@ -24,13 +24,13 @@ hero:
 ## 1.4.0 (submitted for review) {#v1-4-0}
 
 ### Added
-- PrettyUI now has user facing settings accessible from the plugin menu, the ribbon and the Classic sidebar.
+- PrettyUI now has user facing settings accessible from the plugin menu.
 - Added `prettyui.IsClassicUI()` to read if the player is currently in Classic Interface mode.
 - Added [Table](index.html#tables-api) component, this can be used to easily display data in a responsive table format.
 - Added `Hide()` to [windows](index.html#window-api), which hides the window without invoking `onClose`.
 - Added `Hide()`, `Show()` and `Close()` methods and `onClose` and `destroyOnClose` options to [panels](index.html#panel-api).
 - Added snapping to [windows](index.html#window-api), on by default. While being dragged, windows snap to other PrettyUI windows, the game's own interfaces that use snapping, and the screen edges. Set `snapToEdges = false` to opt out.
-- Added the [NisPanel](index.html#nis-panel-api) component, matching the visuals and behavior of panels in the modern interface. Set a stable `id` to persist bounds, tab groups, order, and the active tab; `dockTo` supplies a first-use docking default. On classic interface mode, NisPanels adapt to an osrs-like sidebar layout.
+- Added the [NisPanel](index.html#nis-panel-api) component, matching the visuals and behavior of panels in the modern interface. Set a stable `id` to persist bounds, tab groups, order, and the active tab; `dockTo` supplies a first-use docking default.
 - [Collapse buttons](index.html#collapse-button-api) now accept every `Add…` method a window has except `AddTabs`, `AddPanel` and `AddCollapseButton`.
 - Added `RefreshLayout()` to windows, simple views, panels, tab pages and collapse buttons. Call it after changing content in place, such as a label's text, to re-wrap text and re-flow the content.
 

@@ -89,7 +89,7 @@ function Host.new(byFrame)
     end
 
     local function editingLocked(group)
-        if group.locked or NativeInterfaceSettings.isLocked() then return true end
+        if NativeInterfaceSettings.isNativeEditingLocked() then return true end
         for _, panel in ipairs(group.members) do
             if panel.locked then return true end
         end
