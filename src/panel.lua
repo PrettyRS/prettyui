@@ -286,7 +286,7 @@ local function configureOwner(surface, options, context, overlayParent)
     surface.scroll = scroll
     surface.viewport = scroll.viewport
     surface.content = scroll.content
-    Layout.configure(owner, options.layout or options.textLayout)
+    Layout.configure(owner, options.layout or options.textLayout, scroll)
     return owner
 end
 

@@ -156,9 +156,11 @@ end
         x, y           - position (default 0, 0)
         width, height  - size (default 600 x 400). Without stretch table shrinks scroll bar & table to
                             max column width.
-        stretch        - True allows columns to stretch to fill in remaing width. (default false)
+        stretch        - True allows columns to stretch to fill in remaing width. (default false, or
+                            true with fillWidth)
         rowHeight      - default 44
         headerHeight   - default 28
+        fillWidth      - True keeps the table as wide as its host's content. (default false)
         scrollbarGap   - space between the last column and the scrollbar
         padding        - horizontal text padding inside cells (default 8)
         overscan       - extra rows built above/below the visable rows. (default 2)
@@ -184,7 +186,9 @@ function Table.new(parent, options)
         self.rowHeight = options.rowHeight or 44
         self.headerHeight = options.headerHeight or 28
         self.scrollbarGap = options.scrollbarGap or 18
-        self.stretch = options.stretch == true
+        self.fillWidth = options.fillWidth == true
+        -- A table that fills its host stretches its columns too, or the extra width would stay empty.
+        self.stretch = options.stretch == true or (options.stretch == nil and self.fillWidth)
         self.padding = options.padding or 8
         self.overscan = options.overscan or 2
         self.emptyText = options.emptyText or "Nothing to show."
@@ -200,6 +204,14 @@ function Table.new(parent, options)
 
         self:_BuildFrame()
         self:_BuildBody()
+
+        if self.fillWidth then
+            -- Required here so a table that does not fill its host loads nothing it did not before.
+            local Scroll = require("src/core/scroll")
+            local Tooltip = require("src/tooltip")
+            self.widthScroll = Scroll.findContaining(Tooltip.getContext(parent))
+            if self.widthScroll then self.widthScroll:RegisterWidthTarget(self) end
+        end
 
         return self
     end)
@@ -244,6 +256,14 @@ function Table:SetSize(width, height)
     self.height = height
 
     self:_Relayout()
+end
+
+function Table:_SetFlowHeight(height)
+    self:SetSize(nil, height)
+end
+
+function Table:_SetFlowWidth(width)
+    self:SetSize(width, nil)
 end
 
 function Table:SetStretch(stretch)
@@ -293,10 +313,21 @@ end
 
 function Table:BindFlow(owner)
     self.flowOwner = owner
+    self:_OnContentWidthChanged()
     return self
 end
 
+function Table:_OnContentWidthChanged()
+    if not self.fillWidth or self.flowOwner == nil then return end
+    local width = Layout.contentWidth(self.flowOwner)
+    if width ~= nil then self:SetSize(math.max(0, width), nil) end
+end
+
 function Table:Destroy()
+    if self.widthScroll then
+        self.widthScroll:UnregisterWidthTarget(self)
+        self.widthScroll = nil
+    end
     self:_Teardown()
 end
 

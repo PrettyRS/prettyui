@@ -244,7 +244,7 @@ function NisPanel:_SyncContent(visible)
             return rootX + (target.x or 0), rootY + (target.y or 0) - self._scroll.scrollY
         end, parentContext)
         self.tooltipContext.ownerWindow = self
-        Layout.configure(self, self._contentLayout)
+        Layout.configure(self, self._contentLayout, self._scroll)
         self.interfaceID = self._shellInterfaceID
         self._contentCleanups = {}
         if self.buildContent then

@@ -31,7 +31,8 @@
         "width": "number?",
         "height": "number?",
         "widthAnchor": "number?",
-        "heightAnchor": "number?"
+        "heightAnchor": "number?",
+        "grow": "number?"
       }
     },
     "Window": {
@@ -2066,6 +2067,40 @@
             "boolean"
           ]
         }
+      }
+    },
+    "Container": {
+      "options": {
+        "direction": "'column'|'row'",
+        "gap": "number",
+        "width": "number",
+        "height": "number",
+        "grow": "number"
+      },
+      "fields": {
+        "content": "any"
+      },
+      "methods": {
+        "new": {
+          "params": {
+            "parent": "any",
+            "options": "PrettyUI.ContainerOptions?"
+          },
+          "returns": [
+            "PrettyUI.Container"
+          ]
+        },
+        "SetHidden": {
+          "params": {
+            "hidden": "boolean"
+          }
+        }
+      }
+    },
+    "Table": {
+      "options": {
+        "fillWidth": "boolean",
+        "grow": "number"
       }
     },
     "Slider": {

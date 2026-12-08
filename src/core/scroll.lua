@@ -361,6 +361,7 @@ end
 function Scroll:_Layout()
     if WorldMap.isSuspended() and self.width ~= nil then return end
     local previousContentWidth = self.contentWidth
+    local previousHeight = self.height
     self.width = math.max(1, self.root.width or 1)
     self.height = math.max(1, self.root.height or 1)
     self.contentHeight = self.requestedContentHeight
@@ -394,6 +395,9 @@ function Scroll:_Layout()
         end
     end
     self:SetScrollPosition(self.scrollY)
+    if previousHeight ~= nil and previousHeight ~= self.height and self.onHeightChanged then
+        self.onHeightChanged(self)
+    end
 end
 
 function Scroll:RegisterWidthTarget(target)
