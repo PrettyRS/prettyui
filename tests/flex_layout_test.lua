@@ -304,11 +304,11 @@ sized:SetSize(400, 300)
 expect(filling.width, 400 - 14 - 14, "a fill-width table follows the host's width")
 
 -- Filling the width stretches the columns too, unless the caller turns that off.
-local wide = SimpleView.new(parent, { width = 500, height = 300 })
-local fillOnly = wide:AddTable({ height = 60, fillWidth = true, columns = COLUMNS, rows = {} })
-local fixedColumns = wide:AddTable({ height = 60, fillWidth = true, stretch = false, columns = COLUMNS, rows = {} })
+local full = SimpleView.new(parent, { width = 500, height = 300 })
+local fillOnly = full:AddTable({ height = 60, fillWidth = true, columns = COLUMNS, rows = {} })
+local fixedColumns = full:AddTable({ height = 60, fillWidth = true, stretch = false, columns = COLUMNS, rows = {} })
 expect(fillOnly.root.width, 500 - 14 - 14, "a fill-width table is drawn as wide as the host's content")
-wide:SetSize(700, 300)
+full:SetSize(700, 300)
 expect(fillOnly.root.width, 700 - 14 - 14, "a fill-width table is drawn wider when the host grows")
 expect(fixedColumns.root.width, 100, "a fill-width table keeps its column widths when stretch is off")
 
