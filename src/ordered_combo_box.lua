@@ -265,10 +265,12 @@ end
 
 function OrderedComboBox:_Filter(value)
     local query = string.lower(tostring(value or ""))
+    local visibleByID = {}
     for _, entry in ipairs(self.entries) do
         entry.visible = query == "" or string.find(string.lower(entry.label), query, 1, true) ~= nil
-        self.dropdown:SetEntryVisible(entry.id, entry.visible)
+        visibleByID[entry.id] = entry.visible
     end
+    self.dropdown:_SetEntriesVisible(visibleByID)
     if self.selectedID and self.entriesByID[self.selectedID] and self.entriesByID[self.selectedID].visible then
         self.dropdown:SetSelected(self.selectedID, true, false)
     end
