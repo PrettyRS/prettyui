@@ -251,6 +251,41 @@ list:SetScrollPosition(0)
 list:SetEntryIcon(1, 42)
 expect(labelAt(list.root, 35, 13), "Selected", "legacy list keeps rebuilt labels above backgrounds")
 
+-- A batch visibility change rebuilds the rows once, or not at all.
+local mountedRow = list.rows[1].root
+list.rows[1].root.subscriptions[ui.Hook.ONMOUSEOVER]()
+expect(list.rows[1].background.rgba, 3, "mounted row shows its hover colour")
+list:_SetEntriesVisible({ [1] = true, [4] = true })
+expect(list.rows[1].root, mountedRow, "unchanged batch visibility keeps the mounted rows")
+expect(list.rows[1].background.rgba, 0, "unchanged batch visibility repaints a stale hover colour")
+local rowsBuilt = 0
+local layerNew = ui.Layer.new
+ui.Layer.new = function(...)
+    rowsBuilt = rowsBuilt + 1
+    return layerNew(...)
+end
+list:_SetEntriesVisible({ [2] = false, [4] = false, [5] = false, [99] = true })
+ui.Layer.new = layerNew
+expect(rowsBuilt, 3, "batch visibility change builds each remaining row once")
+expect(#list.rows, 3, "batch visibility change excludes every hidden row")
+expect(list.rows[2].entry.id, 3, "batch visibility change retains entry order")
+expect(list.entriesByID[2].selected, false, "hiding an entry in a batch clears its selection")
+
+-- A batch whose rebuild failed must not leave later identical batches empty.
+local batchTextNew = ui.Text.new
+ui.Text.new = function() error("injected batch failure") end
+local batchBuilt = pcall(list._SetEntriesVisible, list, { [4] = true })
+ui.Text.new = batchTextNew
+expect(batchBuilt, false, "failed batch rebuild propagates")
+expect(#list.rows, 0, "failed batch rebuild leaves no rows")
+list:_SetEntriesVisible({ [4] = true })
+expect(#list.rows, 4, "repeating a failed batch remounts the rows")
+
+-- Resizing keeps the scroll area in step without waiting for a rebuild.
+list:SetSize(300, 200)
+expect(list.viewport.scrollWidth, 298, "resize updates the scroll width")
+expect(list.viewport.scrollHeight, 198, "resize updates the scroll height")
+
 local neighbor = ui.Layer.new(parent)
 local large = List.new(parent, { categoryID = "auto", width = 240, height = 96 })
 -- The host's direct-child lookup cannot see a raw descendant of the viewport.

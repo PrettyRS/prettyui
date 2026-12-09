@@ -257,6 +257,14 @@ function List:_ViewportHeight()
     return math.max(1, self:_ResolvedHeight() - 2)
 end
 
+-- The scroll area depends on both the list size and the mounted rows.
+function List:_SyncScrollSize()
+    self.viewport:SetScrollSize(
+        math.max(1, self:_ResolvedWidth() - 2),
+        math.max(self:_ViewportHeight(), self.contentHeight or 0)
+    )
+end
+
 function List:SetSize(width, height, widthAnchor, heightAnchor)
     self.widthValue = width or self.widthValue
     self.heightValue = height or self.heightValue
@@ -273,6 +281,7 @@ function List:SetSize(width, height, widthAnchor, heightAnchor)
     self.track:SetSize(BAR_WIDTH, trackHeight)
     self.trackCentre:SetSize(BAR_WIDTH, math.max(1, trackHeight - END_SIZE * 2))
     self.trackBottom:SetPos(0, math.max(0, trackHeight - END_SIZE))
+    self:_SyncScrollSize()
     self:SetScrollPosition(self.scrollY)
 end
 
@@ -459,6 +468,8 @@ local function buildRows(self)
 end
 
 function List:_RebuildRows()
+    -- Stays set if the build fails, so a batch that changes nothing still remounts.
+    self._rowsStale = true
     for _, row in ipairs(self.rows) do
         row.root:Destroy()
     end
@@ -471,12 +482,10 @@ function List:_RebuildRows()
         self.rows = {}
         error(result, 0)
     end
+    self._rowsStale = false
     local visibleIndex = result
     self.contentHeight = math.max(1, visibleIndex * self.entryHeight)
-    self.viewport:SetScrollSize(
-        math.max(1, self:_ResolvedWidth() - 2),
-        math.max(self:_ViewportHeight(), self.contentHeight)
-    )
+    self:_SyncScrollSize()
     self:SetScrollPosition(self.scrollY)
     for _, edge in ipairs(self.frame) do
         edge:MoveToFront()
@@ -568,13 +577,35 @@ function List:SetEntryEnabled(entryID, enabled)
     return true
 end
 
+local function applyEntryVisible(entry, visible)
+    local changed = entry.visible ~= visible
+    entry.visible = visible
+    if not visible then entry.selected = false end
+    return changed
+end
+
 function List:SetEntryVisible(entryID, visible)
     local entry = self.entriesByID[entryID]
     if not entry then return false end
-    entry.visible = visible == true
-    if not entry.visible then entry.selected = false end
+    applyEntryVisible(entry, visible == true)
     self:_RebuildRows()
     return true
+end
+
+-- Apply a map of entry ID to visibility with at most one row rebuild; a
+-- rebuild per entry costs a full set of row components each time.
+function List:_SetEntriesVisible(visibleByID)
+    local changed = false
+    for entryID, visible in pairs(visibleByID) do
+        local entry = self.entriesByID[entryID]
+        if entry and applyEntryVisible(entry, visible == true) then changed = true end
+    end
+    if changed or self._rowsStale then
+        self:_RebuildRows()
+    else
+        -- Reused rows keep their last hover colour; repaint them as a rebuild would.
+        self:_RefreshRows()
+    end
 end
 
 function List:SetEntryIcon(entryID, spriteID)
