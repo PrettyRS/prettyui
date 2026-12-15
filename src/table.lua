@@ -1,8 +1,10 @@
 local Components = require("src/core/components")
 local Cursor = require("src/core/cursor")
 local InterfaceMouse = require("src/core/mouse")
+local Lifetime = require("src/core/component_lifetime")
 local Layout = require("src/core/layout")
 local SimpleView = require("src/simple_view")
+local Tooltip = require("src/tooltip")
 local Wheel = require("src/core/wheel")
 
 local Table = {}
@@ -146,9 +148,11 @@ end
 
 local function cleanupHandle(handle)
     if type(handle) == "function" then
-        pcall(handle)
+        Components.tryCleanup(handle)
+    elseif Lifetime.cachedKey(handle) ~= nil then
+        Components.tryCleanup(Components.destroy, handle)
     elseif type(handle) == "table" and handle.Destroy ~= nil then
-        pcall(handle.Destroy, handle)
+        Components.tryCleanup(handle.Destroy, handle)
     end
 end
 
@@ -196,9 +200,15 @@ function Table.new(parent, options)
         self.rendering = false
         self.suspendRender = false
 
-        self:_ApplySort()
-        self:_BuildFrame()
-        self:_BuildBody()
+        local ok, err = pcall(function()
+            self:_ApplySort()
+            self:_BuildFrame()
+            self:_BuildBody()
+        end)
+        if not ok then
+            pcall(self.Destroy, self)
+            error(err, 0)
+        end
 
         return self
     end)
@@ -326,8 +336,14 @@ function Table:Rebuild(keepScroll)
     self:_Teardown()
 
     Components.withBatch(self.parent, function()
-        self:_BuildFrame()
-        self:_BuildBody(true)
+        local ok, err = pcall(function()
+            self:_BuildFrame()
+            self:_BuildBody(true)
+        end)
+        if not ok then
+            pcall(self._Teardown, self)
+            error(err, 0)
+        end
     end)
 
     if scrollY > 0 then self.scrollView:SetScrollPosition(scrollY) end
@@ -442,6 +458,7 @@ function Table:_BuildFrame()
     -- Root layer, everything lives inside this so destroying it destroys everything
     self.root = Components.newContent(self.parent, self.options)
     self.interfaceID = self.root.interfaceID
+    Tooltip.own(self, self.root, self.parent)
 
     self.root:SetPos(self.x, self.y)
     self.root:SetSize(self.frameWidth, self.height)
@@ -899,7 +916,7 @@ end
 function Table:_BuildBody(keepScroll)
     self:_ClearRenderedRows()
 
-    if self.emptyLabel ~= nil and interfaceLoaded(self.interfaceID) then self.emptyLabel:Destroy() end
+    if self.emptyLabel ~= nil then Components.destroy(self.emptyLabel, self.interfaceID) end
     self.emptyLabel = nil
 
     local view = self:_EnsureScrollView()
@@ -954,18 +971,29 @@ function Table:_RenderVisibleRows()
     local built = {}
 
     local ok, err = pcall(function()
+        local firstFailure
         for rowIndex in pairs(self.renderedRows) do
             if rowIndex < first or rowIndex > last then
-                self:_DestroyRenderedRow(rowIndex)
+                local removed, removalError = pcall(self._DestroyRenderedRow, self, rowIndex)
+                if not removed and firstFailure == nil then firstFailure = removalError end
             end
         end
+        if firstFailure ~= nil then error(firstFailure, 0) end
 
         Components.withBatch(view.content, function()
-            for rowIndex = first, last do
-                if self.renderedRows[rowIndex] == nil then
-                    self:_BuildRowAt(rowIndex)
-                    built[#built + 1] = rowIndex
+            local builtOK, builtError = pcall(function()
+                for rowIndex = first, last do
+                    if self.renderedRows[rowIndex] == nil then
+                        built[#built + 1] = rowIndex
+                        self:_BuildRowAt(rowIndex)
+                    end
                 end
+            end)
+            if not builtOK then
+                for _, rowIndex in ipairs(built) do
+                    pcall(self._DestroyRenderedRow, self, rowIndex)
+                end
+                error(builtError, 0)
             end
         end)
     end)
@@ -973,13 +1001,6 @@ function Table:_RenderVisibleRows()
     self.rendering = false
 
     if not ok then
-        for _, rowIndex in ipairs(built) do
-            for _, handle in ipairs(self.renderedRows[rowIndex].handles) do
-                cleanupHandle(handle)
-            end
-            self.renderedRows[rowIndex] = nil
-        end
-
         self.firstRendered = nil
         self.lastRendered = nil
 
@@ -1000,12 +1021,14 @@ function Table:_BuildRowAt(rowIndex)
     local cells = {}
 
     local rowLayer = Components.newContent(view.content)
+    self.renderedRows[rowIndex] = { layer = rowLayer, cells = cells, handles = handles }
 
     rowLayer:SetPos(0, (rowIndex - 1) * self.rowHeight)
     rowLayer:SetSize(rowWidth, self.rowHeight)
     Wheel.bind(rowLayer, wheel)
 
     local background = rectangle(rowLayer, 0, 0, rowWidth, self.rowHeight, bgColour)
+    self.renderedRows[rowIndex].background = background
     Wheel.bind(background, wheel)
 
     local currentX = 0
@@ -1050,8 +1073,6 @@ function Table:_BuildRowAt(rowIndex)
     end
 
     background:MoveToBack()
-
-    self.renderedRows[rowIndex] = { layer = rowLayer, background = background, cells = cells, handles = handles }
 end
 
 function Table:_DestroyRenderedRow(rowIndex)
@@ -1059,44 +1080,62 @@ function Table:_DestroyRenderedRow(rowIndex)
 
     if rendered == nil then return end
 
+    self.renderedRows[rowIndex] = nil
     for _, handle in ipairs(rendered.handles) do
         cleanupHandle(handle)
     end
 
-    if interfaceLoaded(self.interfaceID) then pcall(rendered.layer.Destroy, rendered.layer) end
-
-    self.renderedRows[rowIndex] = nil
+    local ok, err = pcall(Tooltip.destroyOwned, rendered.layer)
+    local nativeOK, nativeErr = pcall(Components.destroy, rendered.layer, self.interfaceID)
+    if not ok then error(err, 0) end
+    if not nativeOK then error(nativeErr, 0) end
 end
 
 function Table:_ClearRenderedRows()
+    local first
     for rowIndex in pairs(self.renderedRows) do
-        self:_DestroyRenderedRow(rowIndex)
+        local ok, err = pcall(self._DestroyRenderedRow, self, rowIndex)
+        if not ok and first == nil then first = err end
     end
 
     self.renderedRows = {}
     self.firstRendered = nil
     self.lastRendered = nil
+    if first ~= nil then error(first, 0) end
 end
 
 function Table:_Teardown()
+    if self._tearingDown then return end
+    self._tearingDown = true
+    Tooltip.releaseOwner(self)
+    local first
+    local function drain(callback, ...)
+        local ok, err = Components.tryCleanup(callback, ...)
+        if not ok and first == nil then first = err end
+    end
+
+    -- Drop any in-progress header press/drag before the components go away.
     self.press = nil
+    drain(self._HideDragGhost, self)
 
-    self:_HideDragGhost()
-    self:_ClearRenderedRows()
+    drain(self._ClearRenderedRows, self)
 
-    local loaded = interfaceLoaded(self.interfaceID)
-
-    if self.emptyLabel ~= nil and loaded then pcall(self.emptyLabel.Destroy, self.emptyLabel) end
-    self.emptyLabel = nil
+    if self.emptyLabel ~= nil then
+        drain(Components.destroy, self.emptyLabel, self.interfaceID)
+        self.emptyLabel = nil
+    end
 
     if self.scrollView ~= nil then
         self.scrollView.onLayout = nil
-        pcall(self.scrollView.Destroy, self.scrollView)
+        drain(self.scrollView.Destroy, self.scrollView)
         self.scrollView = nil
     end
 
-    if self.root ~= nil and loaded then pcall(self.root.Destroy, self.root) end
-    self.root = nil
+    if self.root ~= nil then
+        drain(Tooltip.destroyOwned, self.root)
+        drain(Components.destroy, self.root, self.interfaceID)
+        self.root = nil
+    end
 
     self.headerArea = nil
     self.bodyArea = nil
@@ -1106,6 +1145,8 @@ function Table:_Teardown()
     self.sortArrow = nil
     self.headerBorder = nil
     self.headerHighlight = nil
+    self._tearingDown = nil
+    if first ~= nil then error(first, 0) end
 end
 
 return Table
