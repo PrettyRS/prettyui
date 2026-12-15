@@ -73,7 +73,7 @@ run("PrettyUI-only grouped tab selection keeps the hovered tooltip above the pag
     f.expect(selected._parts, nil, "unhovered grouped tab allocates no tooltip")
     f.expect(hovered._parts, nil, "grouped tab tooltip is lazy")
     local hit = view.tabs[1].hit
-    assert(hit.namedSubscriptions[ui.Hook.ONMOUSEOVER].prettyui_tooltip(hit, 10, 10))
+    assert(hit.subscriptions[ui.Hook.ONMOUSEOVER].prettyui_tooltip(hit, 10, 10))
     local parts = assert(hovered._parts)
     local root = parts.root
     f.expect(parts.label.font, id.Font.MUSEO_SANS_11PT_REGULAR_MULTILINE, "group tab uses native desktop font")

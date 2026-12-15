@@ -43,7 +43,6 @@ function Fixture.new()
             children = {},
             renderChildren = {},
             subscriptions = {},
-            namedSubscriptions = {},
             x = 0,
             y = 0,
             width = 0,
@@ -72,7 +71,7 @@ function Fixture.new()
         end
         function result:EmitResize()
             for _, key in ipairs(self.resizeOrder) do
-                local callback = (self.namedSubscriptions[ui.Hook.ONRESIZE] or {})[key]
+                local callback = (self.subscriptions[ui.Hook.ONRESIZE] or {})[key]
                 if callback then callback(self) end
             end
         end
@@ -103,28 +102,17 @@ function Fixture.new()
             self.scrollX, self.scrollY = x, y
         end
         function result:Subscribe(hook, name, callback)
-            if callback then
-                self.namedSubscriptions[hook] = self.namedSubscriptions[hook] or {}
-                if hook == ui.Hook.ONRESIZE and self.namedSubscriptions[hook][name] == nil then
-                    self.resizeOrder[#self.resizeOrder + 1] = name
-                end
-                self.namedSubscriptions[hook][name] = callback
-            else
-                self.subscriptions[hook] = name
+            self.subscriptions[hook] = self.subscriptions[hook] or {}
+            if hook == ui.Hook.ONRESIZE and self.subscriptions[hook][name] == nil then
+                self.resizeOrder[#self.resizeOrder + 1] = name
             end
+            self.subscriptions[hook][name] = callback
         end
         function result:Unsubscribe(hook, name)
-            if name then
-                if
-                    self.strictNativeHooks
-                    and not (self.namedSubscriptions[hook] and self.namedSubscriptions[hook][name])
-                then
-                    error("Component doesn't have an active hook of type " .. tostring(hook))
-                end
-                if self.namedSubscriptions[hook] then self.namedSubscriptions[hook][name] = nil end
-            else
-                self.subscriptions[hook] = nil
+            if self.strictNativeHooks and name == nil then
+                error("Component doesn't have an active hook of type " .. tostring(hook))
             end
+            if self.subscriptions[hook] then self.subscriptions[hook][name] = nil end
         end
         function result:MoveToFront()
             if not parent then return end
@@ -310,7 +298,13 @@ function Fixture.new()
         end
     end
     local function fire(target, hook, ...)
-        return assert(target.subscriptions[hook], "missing hook " .. tostring(hook))(target, ...)
+        local callbacks = target.subscriptions[hook]
+        assert(callbacks and next(callbacks), "missing hook " .. tostring(hook))
+        if callbacks.consumer then return callbacks.consumer(target, ...) end
+        for _, callback in pairs(callbacks) do
+            if callback(target, ...) == false then return false end
+        end
+        return true
     end
 
     local function hitAt(area, x, y)

@@ -1,9 +1,26 @@
+local Lifetime = require("src/core/component_lifetime")
+
 local InterfaceMouse = {}
 
 local DEFAULT_SCALE_PERCENT = 100
-local eventOrigins = setmetatable({}, { __mode = "k" })
+local activeCaptures = {}
+local captureHandles = setmetatable({}, { __mode = "k" })
 local calibratedScale
 local calibratedInterfaceScale
+
+local function captureFor(component, ending)
+    local key = Lifetime.key(component)
+    local active = activeCaptures[key]
+    if not ending then
+        if active and not captureHandles[component] then captureHandles[component] = active end
+        return active
+    end
+    local cached = captureHandles[component]
+    if cached then return cached == active and active or nil end
+    if not active or active.scope ~= Lifetime.scope(component) then return nil end
+    captureHandles[component] = active
+    return active
+end
 
 local function getInterfaceScale()
     local options = game and game.options
@@ -34,6 +51,24 @@ local function currentScreenScale()
     return interfaceScale
 end
 
+local function beginCapture(component, x, y, withScreenScale)
+    if component == nil then return end
+    local key = Lifetime.key(component)
+    local origin = {}
+    if withScreenScale then
+        local originX, originY = component.x or 0, component.y or 0
+        local raw = Mouse.GetPosition()
+        origin.screenScale = raw and screenScale(raw, originX + x, originY + y) or currentScreenScale()
+    end
+    local scope = Lifetime.retain(component)
+    if not scope then return end
+    origin.key, origin.scope = key, scope
+    local previous = activeCaptures[key]
+    if previous then Lifetime.drop(previous.scope) end
+    activeCaptures[key] = origin
+    captureHandles[component] = origin
+end
+
 -- Hook positions are in interface units; raw mouse positions may additionally
 -- include OS display scaling. A native hook supplies both coordinate systems.
 function InterfaceMouse.CalibrateFromHook(component, x, y)
@@ -60,7 +95,7 @@ end
 -- coordinates in its parent's interface space.
 function InterfaceMouse.GetPosition(component, x, y)
     if component ~= nil and type(x) == "number" and type(y) == "number" then
-        local origin = eventOrigins[component]
+        local origin = captureFor(component, false)
         if origin and origin.screenScale then
             local raw = Mouse.GetPosition()
             if raw ~= nil then
@@ -71,8 +106,8 @@ function InterfaceMouse.GetPosition(component, x, y)
             end
         end
         return {
-            x = (origin and origin.x or component.x or 0) + x,
-            y = (origin and origin.y or component.y or 0) + y,
+            x = (component.x or 0) + x,
+            y = (component.y or 0) + y,
         }
     end
 
@@ -80,27 +115,21 @@ function InterfaceMouse.GetPosition(component, x, y)
 end
 
 function InterfaceMouse.BeginScreenCapture(component, x, y)
-    if component == nil then return end
-    local originX = component.x or 0
-    local originY = component.y or 0
-    local raw = Mouse.GetPosition()
-    eventOrigins[component] = {
-        x = originX,
-        y = originY,
-        screenScale = raw and screenScale(raw, originX + x, originY + y) or currentScreenScale(),
-    }
+    beginCapture(component, x, y, true)
 end
 
 function InterfaceMouse.BeginCapture(component)
-    if component == nil then return end
-    eventOrigins[component] = {
-        x = component.x or 0,
-        y = component.y or 0,
-    }
+    beginCapture(component)
 end
 
 function InterfaceMouse.EndCapture(component)
-    if component ~= nil then eventOrigins[component] = nil end
+    if component == nil then return end
+    local origin = captureFor(component, true)
+    if origin == nil then return end
+    if activeCaptures[origin.key] == origin then
+        activeCaptures[origin.key] = nil
+        Lifetime.drop(origin.scope)
+    end
 end
 
 return InterfaceMouse

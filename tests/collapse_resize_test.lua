@@ -52,8 +52,11 @@ local function component(parent, categoryID, dynamicID)
     function value:SetScrollPos(x, y)
         self.scrollX, self.scrollY = x, y
     end
-    function value:Subscribe(hook, name, callback) self.subscriptions[hook] = callback or name end
-    function value:Unsubscribe(hook) self.subscriptions[hook] = nil end
+    function value:Subscribe(hook, name, callback)
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][name] = callback
+    end
+    function value:Unsubscribe(hook, name) self.subscriptions[hook][name] = nil end
     function value:MoveToFront() moveInRenderOrder(self, true) end
     function value:MoveToBack() moveInRenderOrder(self, false) end
     function value:Destroy() self.destroyed = true end
@@ -116,7 +119,7 @@ expect(window.root.width, 400, "fitting preserves width")
 expect(callbackHeight, expandedHeight, "onToggle observes resized parent")
 expect(window.scrollbarVisible, false, "expanded content fits without overflow")
 local expandedY = following.y
-section.root.subscriptions[ui.Hook.ONCLICK]()
+section.root.subscriptions[ui.Hook.ONCLICK].prettyui_control()
 expect(window.root.height, expandedHeight - 84, "clicking closed shrinks the window")
 expect(following.y, expandedY - 84, "following row reflows on close")
 expect(window.scrollbarVisible, false, "closing leaves no stale overflow")
@@ -200,7 +203,7 @@ expect(panelSection.dock.expanded, true, "proxy toggle opens dock section")
 expect(panelSection.overlay.expanded, true, "proxy toggle opens overlay section")
 expect(toggles, 1, "paired toggle notifies once")
 panel:SetPoppedOut(true)
-panelSection.overlay.root.subscriptions[ui.Hook.ONCLICK]()
+panelSection.overlay.root.subscriptions[ui.Hook.ONCLICK].prettyui_control()
 expect(panel.height, panelHeight - 64, "clicking popout section shrinks the panel")
 expect(panelSection.dock.expanded, false, "popout click synchronizes docked section")
 expect(toggles, 2, "popout click notifies once")

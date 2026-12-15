@@ -44,8 +44,11 @@ local function component(parent)
     function value:SetScrollPos(x, y)
         self.scrollX, self.scrollY = x, y
     end
-    function value:Subscribe(hook, name, callback) self.subscriptions[hook] = callback or name end
-    function value:Unsubscribe(hook) self.subscriptions[hook] = nil end
+    function value:Subscribe(hook, name, callback)
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][name] = callback
+    end
+    function value:Unsubscribe(hook, name) self.subscriptions[hook][name] = nil end
     function value:MoveToFront() self.raised = (self.raised or 0) + 1 end
     function value.MoveToBack() end
     function value:Destroy() self.destroyed = true end
@@ -195,7 +198,7 @@ transmit(12)
 expect(window.resize.enabled, false, "locking disables resizing")
 expect(window.titleDrag.cursorConfig.mouseOverCursor, -1, "locking drops the move cursor")
 local raised = window.root.raised
-window.titleDrag.subscriptions[ui.Hook.ONCLICK](window.titleDrag, 5, 5)
+window.titleDrag.subscriptions[ui.Hook.ONCLICK].prettyui_control(window.titleDrag, 5, 5)
 expect(window.root.raised, raised + 1, "a title click still raises a locked window")
 expect(window.dragFeedback, nil, "a title click does not start moving a locked window")
 lockValue = 0

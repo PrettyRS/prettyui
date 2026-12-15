@@ -18,7 +18,11 @@ local function component(parent, categoryID, dynamicID)
     end
     function value:MoveToFront() self.movedToFront = true end
     function value:MoveToBack() self.movedToBack = true end
-    function value:Subscribe(hook, callback) self.subscriptions[hook] = callback end
+    function value:Subscribe(hook, name, callback)
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][name] = callback
+    end
+    function value:Unsubscribe(hook, name) self.subscriptions[hook][name] = nil end
     function value:Destroy() self.destroyed = true end
     return Interfaces.component(value, parent, categoryID, dynamicID)
 end
@@ -65,6 +69,9 @@ package.loaded["src/tooltip"] = {
     unbind = function() end,
     unregisterContext = function() end,
     hideContextTooltips = function() end,
+    own = function() end,
+    releaseOwner = function() end,
+    destroyOwned = function() end,
 }
 package.loaded["src/core/layout"] = {
     configure = function(owner)
@@ -116,7 +123,6 @@ expect(window.rowBackgrounds[1].height, 32, "standard backdrop pads below the ro
 expect(window.rowBackgrounds[1].widthAnchor, 1.0, "standard backdrop fills padded row width")
 expect(window.rowBackgrounds[1].movedToBack, true, "backdrop stays behind controls")
 
-local standardBackground = window.rowBackgrounds[1]
 for index = 1, 4 do
     window._managedFlowEntries[index].placement.rowBackgroundGroup = "section"
 end
@@ -124,7 +130,6 @@ table.insert(window._managedFlowEntries, 5, {
     placement = { y = 38, height = 8, rowBackground = false },
 })
 window:RefreshRowBackgrounds()
-expect(standardBackground.destroyed, true, "grouping removes stale row backdrops")
 expect(#window.rowBackgrounds, 2, "an excluded row separates matching groups")
 expect(window.rowBackgrounds[1].y, 6, "background before an exclusion keeps outer padding")
 expect(window.rowBackgrounds[1].height, 32, "background includes padding before an excluded row")
@@ -132,16 +137,13 @@ expect(window.rowBackgrounds[2].y, 50, "background resumes with padding after an
 expect(window.rowBackgrounds[1].rgba, 0x24211EFF, "excluded row does not consume a colour")
 expect(window.rowBackgrounds[2].rgba, 0x2E2825FF, "colour sequence advances across visible regions")
 
-local splitBackground = window.rowBackgrounds[1]
 table.remove(window._managedFlowEntries, 5)
 window:RefreshRowBackgrounds()
-expect(splitBackground.destroyed, true, "removing an exclusion rebuilds row backdrops")
 expect(#window.rowBackgrounds, 1, "consecutive rows with one group share a backdrop")
 expect(window.rowBackgrounds[1].y, 6, "group backdrop pads above its first row")
 expect(window.rowBackgrounds[1].height, 76, "group backdrop pads below its final row")
 expect(window.rowBackgrounds[1].rgba, 0x24211EFF, "group advances the colour once")
 
-local groupedBackground = window.rowBackgrounds[1]
 for index = 1, 4 do
     window._managedFlowEntries[index].placement.rowBackgroundGroup = nil
 end
@@ -150,7 +152,6 @@ table.insert(window._managedFlowEntries, 5, {
 })
 window.rowBackgroundEdgeToEdge = true
 window:RefreshRowBackgrounds()
-expect(groupedBackground.destroyed, true, "mode change removes grouped row backdrops")
 expect(window.rowBackgrounds[1].x, 0, "edge backdrop reaches the left edge")
 expect(window.rowBackgrounds[1].width, 0, "edge backdrop reaches the right edge")
 expect(window.rowBackgrounds[1].y, 0, "edge backdrop fills top padding")

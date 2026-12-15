@@ -52,8 +52,11 @@ local function component(parent, categoryID, dynamicID)
     function value:SetScrollPos(x, y)
         self.scrollX, self.scrollY = x, y
     end
-    function value:Subscribe(hook, name, callback) self.subscriptions[hook] = callback or name end
-    function value:Unsubscribe(hook) self.subscriptions[hook] = nil end
+    function value:Subscribe(hook, name, callback)
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][name] = callback
+    end
+    function value:Unsubscribe(hook, name) self.subscriptions[hook][name] = nil end
     function value:MoveToFront() moveInRenderOrder(self, true) end
     function value:MoveToBack() moveInRenderOrder(self, false) end
     function value:Destroy() self.destroyed = true end

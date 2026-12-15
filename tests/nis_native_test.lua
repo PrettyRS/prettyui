@@ -4,9 +4,11 @@ local run, rect = Fixture.run, Fixture.rect
 
 local function nativeClick(f, component)
     local delivered = false
-    for _, callback in pairs(component.namedSubscriptions[ui.Hook.ONCLICK] or {}) do
-        delivered = true
-        assert(callback(component, 10, 10), "observer must preserve native click handling")
+    for key, callback in pairs(component.subscriptions[ui.Hook.ONCLICK] or {}) do
+        if key ~= "consumer" then
+            delivered = true
+            assert(callback(component, 10, 10), "observer must preserve native click handling")
+        end
     end
     assert(delivered, "native tab must remain selectable")
     f:emit("Logic")
@@ -32,7 +34,7 @@ local function reorder(f, panel, x, commit)
     Mouse.GetPosition = function() return nil end
 end
 local function hoverTab(entry)
-    local callback = assert(entry.hit.namedSubscriptions[ui.Hook.ONMOUSEOVER].prettyui_tooltip)
+    local callback = assert(entry.hit.subscriptions[ui.Hook.ONMOUSEOVER].prettyui_tooltip)
     assert(callback(entry.hit, 10, 10), "tab hover is handled by its tooltip attachment")
     return assert(entry.tooltipAttachment._parts, "hover immediately constructs the native tab tooltip")
 end
@@ -196,8 +198,7 @@ run("same-ID native input replacement rebinds on first Logic and repaint on Draw
         "the first Logic adopts the new native input handle"
     )
     assert(
-        replacement.namedSubscriptions[ui.Hook.ONCLICK]
-            and replacement.namedSubscriptions[ui.Hook.ONCLICK][binding.group.hookID],
+        replacement.subscriptions[ui.Hook.ONCLICK] and replacement.subscriptions[ui.Hook.ONCLICK][binding.group.hookID],
         "replacement receives the native click observer before another Draw"
     )
     nativeClick(f, replacement)
@@ -380,7 +381,7 @@ run("mixed tab reorder preserves native hit targets and restores borrowed positi
     nativeHit:SetSize(44, 28)
     nativeHit.clickthrough = false
     local clicks = 0
-    nativeHit:Subscribe(ui.Hook.ONCLICK, function(self)
+    nativeHit:Subscribe(ui.Hook.ONCLICK, "consumer", function(self)
         clicks = clicks + 1
         nativeClick(f, self)
     end)
@@ -574,7 +575,7 @@ run("native sorting can rebuild the row mid-drag without ejecting the own page",
     local binding = panel._nisNative
     local source = scene.notes.backgrounds[2]
     local function hook(kind, ...)
-        for _, callback in pairs(source.namedSubscriptions[kind] or {}) do
+        for _, callback in pairs(source.subscriptions[kind] or {}) do
             assert(callback(source, ...), "native sort observer preserves client handling")
         end
     end

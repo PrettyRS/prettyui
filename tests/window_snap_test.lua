@@ -22,7 +22,6 @@ local function component(parent, kind, categoryID, dynamicID)
         kind = kind,
         children = {},
         subscriptions = {},
-        namedSubscriptions = {},
         x = 0,
         y = 0,
         width = 0,
@@ -37,7 +36,7 @@ local function component(parent, kind, categoryID, dynamicID)
         self.y = y + ((parent and parent.height or 0) * (yAnchor or 0))
     end
     function result:EmitResize()
-        for _, callback in pairs(self.namedSubscriptions[ui.Hook.ONRESIZE] or {}) do
+        for _, callback in pairs(self.subscriptions[ui.Hook.ONRESIZE] or {}) do
             callback(self)
         end
     end
@@ -61,20 +60,11 @@ local function component(parent, kind, categoryID, dynamicID)
         self.scrollX, self.scrollY = x, y
     end
     function result:Subscribe(hook, name, callback)
-        if callback then
-            self.namedSubscriptions[hook] = self.namedSubscriptions[hook] or {}
-            self.namedSubscriptions[hook][name] = callback
-        else
-            self.subscriptions[hook] = name
-        end
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][name] = callback
     end
     function result:Unsubscribe(hook, name)
-        if name then
-            if self.namedSubscriptions[hook] then self.namedSubscriptions[hook][name] = nil end
-        else
-            self.subscriptions[hook] = nil
-            self.namedSubscriptions[hook] = nil
-        end
+        if self.subscriptions[hook] then self.subscriptions[hook][name] = nil end
     end
     function result:MoveToFront()
         if not parent then return end
@@ -172,15 +162,19 @@ ui.Interfaces = {
 }
 
 local function fire(target, hook, ...)
-    local callback = assert(target.subscriptions[hook], "missing drag hook " .. tostring(hook))
+    local callback = assert(
+        target.subscriptions[hook] and target.subscriptions[hook].prettyui_control,
+        "missing drag hook " .. tostring(hook)
+    )
     return callback(target, ...)
 end
 
 local function dragBy(window, dx, dy)
+    local x, y = window.titleDrag.x + 12, window.titleDrag.y + 9
     fire(window.titleDrag, ui.Hook.ONCLICK, 12, 9)
     fire(window.titleDrag, ui.Hook.ONHOLD, 12, 9)
-    fire(window.titleDrag, ui.Hook.ONHOLD, 12 + dx, 9 + dy)
-    fire(window.titleDrag, ui.Hook.ONRELEASE, 12 + dx, 9 + dy)
+    fire(window.titleDrag, ui.Hook.ONHOLD, x + dx - window.titleDrag.x, y + dy - window.titleDrag.y)
+    fire(window.titleDrag, ui.Hook.ONRELEASE, x + dx - window.titleDrag.x, y + dy - window.titleDrag.y)
 end
 
 local function expectAt(window, x, y, message)

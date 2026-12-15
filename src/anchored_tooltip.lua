@@ -1,7 +1,8 @@
 local Sprites = require("src/core/sprites")
+local Tooltip = require("src/tooltip")
 local clamp = require("src/core/math").clamp
 local Components = require("src/core/components")
-local WorldMap = require("src/core/world_map")
+local Lifetime = require("src/core/component_lifetime")
 
 local AnchoredTooltip = {}
 AnchoredTooltip.__index = AnchoredTooltip
@@ -204,6 +205,7 @@ local function buildAnchoredTooltip(parent, options)
 
     self.interfaceID = parent.interfaceID
     self.root = Components.newContent(parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetSize(self.width, self.height)
     self.root.clickthrough = options.clickthrough ~= false
     Components.setHidden(self.root, true)
@@ -221,6 +223,7 @@ local function buildAnchoredTooltip(parent, options)
     mountContent(self, options)
 
     self:Update()
+    if self.root == nil then return self end
     Event.Logic.Subscribe(self.eventID, function()
         if self.root == nil then
             Event.Logic.Unsubscribe(self.eventID)
@@ -291,6 +294,10 @@ end
 
 function AnchoredTooltip:Update()
     if self.root == nil then return false end
+    if Lifetime.available(Lifetime.scope(self.root)) == nil then
+        self:Destroy()
+        return false
+    end
     if not self.visible then
         Components.setHidden(self.root, true)
         return false
@@ -324,7 +331,9 @@ function AnchoredTooltip:Update()
 end
 
 function AnchoredTooltip:SetText(text)
-    if self.root == nil or self.label == nil then return false end
+    if self.root == nil or self.label == nil or Lifetime.available(Lifetime.scope(self.label)) == nil then
+        return false
+    end
 
     self.text = tostring(text or "")
     self.options.text = self.text
@@ -342,14 +351,20 @@ end
 
 function AnchoredTooltip:Hide()
     self.visible = false
-    if self.root then Components.setHidden(self.root, true) end
+    if self.root and Lifetime.available(Lifetime.scope(self.root)) then Components.setHidden(self.root, true) end
 end
 
 function AnchoredTooltip:Destroy()
+    Tooltip.releaseOwner(self)
     Event.Logic.Unsubscribe(self.eventID)
+    local firstError
+    if self.content then
+        local ok, err = pcall(Tooltip.destroyOwned, self.content)
+        if not ok then firstError = err end
+    end
     if self.root then
-        WorldMap.untrack(self.root)
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        local ok, err = pcall(Components.destroy, self.root, self.interfaceID)
+        if not ok and firstError == nil then firstError = err end
         self.root = nil
     end
     self.parent = nil
@@ -363,6 +378,7 @@ function AnchoredTooltip:Destroy()
     self.hasText = nil
     self.label = nil
     self.options = nil
+    if firstError ~= nil then error(firstError, 0) end
 end
 
 return AnchoredTooltip

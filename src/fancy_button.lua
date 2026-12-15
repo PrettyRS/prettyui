@@ -75,6 +75,7 @@ function FancyButton.new(parent, text, action, options)
 
     self.interfaceID = parent.interfaceID
     self.root = Components.new(ui.Layer, parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(width, HEIGHT)
     Wheel.bind(self.root, options)
@@ -102,26 +103,26 @@ function FancyButton.new(parent, text, action, options)
     self.label.maxLines = 1
     self.label.clickthrough = true
 
-    self.root:Subscribe(ui.Hook.ONMOUSEOVER, function()
+    Components.subscribe(self.root, ui.Hook.ONMOUSEOVER, "prettyui_control", function()
         if self.disabled then return false end
         self.hovered = true
         self:_UpdateState()
         return true
     end)
-    self.root:Subscribe(ui.Hook.ONMOUSELEAVE, function()
+    Components.subscribe(self.root, ui.Hook.ONMOUSELEAVE, "prettyui_control", function()
         self.hovered = false
         self.pressed = false
         self:_UpdateState()
         return true
     end)
-    self.root:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(self.root, ui.Hook.ONCLICK, "prettyui_control", function()
         if self.disabled then return false end
         self.pressed = true
         self:_UpdateState()
         if self.action then self.action(self) end
         return false
     end)
-    self.root:Subscribe(ui.Hook.ONRELEASE, function()
+    Components.subscribe(self.root, ui.Hook.ONRELEASE, "prettyui_control", function()
         self.pressed = false
         self:_UpdateState()
         return false
@@ -185,9 +186,10 @@ function FancyButton:SetHoverCursor(cursor)
 end
 
 function FancyButton:Destroy()
+    Tooltip.releaseOwner(self)
     Tooltip.unbind(self)
     if self.root then
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
         self.left = nil
         self.middle = nil

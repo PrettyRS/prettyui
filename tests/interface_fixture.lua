@@ -30,9 +30,9 @@ local function install()
     local previousInterface = api.GetInterface
     local function getComponent(self, first, second, third, fourth)
         if fourth ~= nil then
+            assert(third >= 0 and fourth >= 0, "native dynamic lookup IDs must be unsigned")
             local host = namespaces[first] and namespaces[first][second]
-            local category = host and host[third]
-            local component = category and category[fourth]
+            local component = host and host[third] and host[third][fourth]
             if component and isLive(component) then return component end
             if components[first] ~= nil then return nil end
         elseif second ~= nil and third == nil then

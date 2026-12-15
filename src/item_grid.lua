@@ -4,7 +4,7 @@ local Sprites = require("src/core/sprites")
 local Tooltip = require("src/tooltip")
 local Wheel = require("src/core/wheel")
 local Components = require("src/core/components")
-local WorldMap = require("src/core/world_map")
+local Lifetime = require("src/core/component_lifetime")
 
 local ItemGrid = {}
 ItemGrid.__index = ItemGrid
@@ -14,6 +14,16 @@ local DEFAULT_SLOT_GAP = 2
 local PARKED_ITEM_POSITION = -100000
 local DRAG_HOOK_ID = "prettyui_item_grid_drag"
 local nextInstanceID = 0
+
+local function nativeAvailable(component)
+    return component ~= nil and Lifetime.available(Lifetime.scope(component)) ~= nil
+end
+
+local function attempt(first, callback, ...)
+    local ok, failure = Components.tryCleanup(callback, ...)
+    if not ok and first == nil then return failure end
+    return first
+end
 
 local function dimensions(options)
     options = options or {}
@@ -57,16 +67,14 @@ end
 
 function ItemGrid:_RefreshSlotInteraction(index)
     local slot = self.slots[index]
-    if slot == nil or slot.root == nil then return end
+    if slot == nil or not nativeAvailable(slot.root) then return end
     slot.root.clickthrough = not self.dragDrop and slot.tooltip == nil
 end
 
 function ItemGrid:_ClearDropHover()
-    if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then
+    if nativeAvailable(self.root) then
         for _, slot in ipairs(self.slots) do
-            if slot.background then
-                slot.background.spriteID = Sprites.ITEM_GRID_BACKGROUND
-            end
+            if nativeAvailable(slot.background) then slot.background.spriteID = Sprites.ITEM_GRID_BACKGROUND end
         end
     end
     self.dropHoverIndex = nil
@@ -77,14 +85,14 @@ function ItemGrid:_SetDropHover(index)
     if self.dropHoverIndex == index then return end
     if self.dropHoverIndex then
         local previous = self.slots[self.dropHoverIndex]
-        if previous and previous.background then
+        if previous and nativeAvailable(previous.background) then
             previous.background.spriteID = Sprites.ITEM_GRID_BACKGROUND
         end
     end
     self.dropHoverIndex = index
     if index then
         local slot = self.slots[index]
-        slot.background.spriteID = Sprites.ITEM_GRID_DROP_TARGET
+        if nativeAvailable(slot.background) then slot.background.spriteID = Sprites.ITEM_GRID_DROP_TARGET end
         if slot.tooltip then slot.tooltip:Hide() end
     end
 end
@@ -112,8 +120,12 @@ end
 
 function ItemGrid:_UpdateDrag()
     if self.dragSourceIndex == nil then return false end
+    if not nativeAvailable(self.root) then
+        self:Destroy()
+        return false
+    end
     local mouse = InterfaceMouse.GetPosition()
-    if mouse and self.dragSprite then
+    if mouse and nativeAvailable(self.dragSprite) then
         self.dragSprite:SetPos(
             math.floor(mouse.x - (self.dragSprite.width or 0) / 2),
             math.floor(mouse.y - (self.dragSprite.height or 0) / 2)
@@ -126,10 +138,10 @@ end
 
 function ItemGrid:_FinishDrag(commit)
     local sourceIndex = self.dragSourceIndex
-    local destinationIndex = commit and self.dropHoverIndex or nil
+    local destinationIndex = commit and nativeAvailable(self.root) and self.dropHoverIndex or nil
     local sourceSlot = sourceIndex and self.slots[sourceIndex] or nil
     if sourceSlot then
-        if sourceSlot.item and ui.Interfaces:GetInterface(sourceSlot.interfaceID) ~= nil then
+        if nativeAvailable(sourceSlot.item) then
             sourceSlot.item:SetPos(sourceSlot.itemInset, sourceSlot.itemInset)
             sourceSlot.item.alpha = 1
         end
@@ -144,17 +156,15 @@ function ItemGrid:_FinishDrag(commit)
         self:MoveObject(sourceIndex, destinationIndex)
         local movedSource = self.slots[sourceIndex]
         local movedDestination = self.slots[destinationIndex]
-        if movedSource and movedSource.item then movedSource.item.alpha = 1 end
-        if movedDestination and movedDestination.item then movedDestination.item.alpha = 1 end
+        if movedSource and nativeAvailable(movedSource.item) then movedSource.item.alpha = 1 end
+        if movedDestination and nativeAvailable(movedDestination.item) then movedDestination.item.alpha = 1 end
     end
-    local overlayLoaded = ui.Interfaces:GetInterface(self.overlayInterfaceID) ~= nil
-    if self.dragSprite and overlayLoaded then
+    if nativeAvailable(self.dragSprite) then
         Components.setHidden(self.dragSprite, true)
         self.dragSprite.alpha = 1
     end
     if self.dragCapture then
-        WorldMap.untrack(self.dragCapture)
-        if overlayLoaded then self.dragCapture:Destroy() end
+        Components.destroy(self.dragCapture, self.overlayInterfaceID)
         self.dragCapture = nil
     end
     return false
@@ -163,6 +173,11 @@ end
 function ItemGrid:_PollDrag()
     if self.dragSourceIndex == nil then return end
     self:_UpdateDrag()
+    if self.root == nil then return end
+    if self.dragCapture and not nativeAvailable(self.dragCapture) then
+        self:_FinishDrag(false)
+        return
+    end
     if self.dragCapture and self.dragCapture.isClicked then
         self.dragCaptureWasPressed = true
     elseif self.dragCaptureWasPressed then
@@ -181,10 +196,24 @@ function ItemGrid:_CreateDragCapture()
     self.dragCapture.alpha = 0
     self.dragCapture.text.content = ""
     self.dragCapture:MoveToFront()
-    self.dragCapture:Subscribe(ui.Hook.ONHOLD, function() return self:_UpdateDrag() end)
-    self.dragCapture:Subscribe(ui.Hook.ONDRAG, function() return self:_UpdateDrag() end)
-    self.dragCapture:Subscribe(ui.Hook.ONRELEASE, function() return self:_FinishDrag(true) end)
-    self.dragCapture:Subscribe(ui.Hook.ONDRAGCOMPLETE, function() return self:_FinishDrag(true) end)
+    Components.subscribe(self.dragCapture, ui.Hook.ONHOLD, "prettyui_control", function() return self:_UpdateDrag() end)
+    Components.subscribe(self.dragCapture, ui.Hook.ONDRAG, "prettyui_control", function() return self:_UpdateDrag() end)
+    Components.subscribe(
+        self.dragCapture,
+        ui.Hook.ONRELEASE,
+        "prettyui_control",
+        function()
+            return self:_FinishDrag(true)
+        end
+    )
+    Components.subscribe(
+        self.dragCapture,
+        ui.Hook.ONDRAGCOMPLETE,
+        "prettyui_control",
+        function()
+            return self:_FinishDrag(true)
+        end
+    )
     if self.dragSprite then self.dragSprite:MoveToFront() end
     return false
 end
@@ -229,18 +258,18 @@ end
 
 function ItemGrid:_BindSlotDrag(index)
     local root = self.slots[index].root
-    root:Subscribe(ui.Hook.ONCLICK, DRAG_HOOK_ID, function()
+    Components.subscribe(root, ui.Hook.ONCLICK, DRAG_HOOK_ID, function()
         return self:_BeginDrag(index)
     end)
-    root:Subscribe(ui.Hook.ONHOLD, DRAG_HOOK_ID, function()
+    Components.subscribe(root, ui.Hook.ONHOLD, DRAG_HOOK_ID, function()
         if self.dragSourceIndex ~= index then return true end
         return self:_UpdateDrag()
     end)
-    root:Subscribe(ui.Hook.ONDRAG, DRAG_HOOK_ID, function()
+    Components.subscribe(root, ui.Hook.ONDRAG, DRAG_HOOK_ID, function()
         if self.dragSourceIndex ~= index then return true end
         return self:_UpdateDrag()
     end)
-    root:Subscribe(ui.Hook.ONMOUSELEAVE, DRAG_HOOK_ID, function()
+    Components.subscribe(root, ui.Hook.ONMOUSELEAVE, DRAG_HOOK_ID, function()
         if self.dragSourceIndex ~= index then return true end
         return self:_UpdateDrag()
     end)
@@ -255,7 +284,7 @@ function ItemGrid:_ApplyEntry(index)
     slot.background.spriteID = Sprites.ITEM_GRID_BACKGROUND
 end
 
-function ItemGrid.new(parent, objects, options)
+local function buildItemGrid(parent, objects, options)
     options = options or {}
     local columns, rows = dimensions(options)
     local gap = slotGap(options)
@@ -275,6 +304,7 @@ function ItemGrid.new(parent, objects, options)
 
     self.interfaceID = parent.interfaceID
     self.root = Components.new(ui.Layer, parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(columns * SLOT_SIZE + (columns - 1) * gap, rows * SLOT_SIZE + (rows - 1) * gap)
     self.root.clickthrough = true
@@ -327,6 +357,10 @@ function ItemGrid.new(parent, objects, options)
     self:SetDragDropEnabled(self.dragDrop)
     Event.Logic.Subscribe(self.dragEventID, function() self:_PollDrag() end)
     return self
+end
+
+function ItemGrid.new(parent, objects, options)
+    return Components.withBatch(parent, function() return buildItemGrid(parent, objects, options) end)
 end
 
 function ItemGrid:GetSlot(index)
@@ -389,30 +423,41 @@ function ItemGrid:SetObjects(objects)
 end
 
 function ItemGrid:Destroy()
-    if self.dragSourceIndex then self:_FinishDrag(false) end
+    Tooltip.releaseOwner(self)
+    local firstError = nil
+    if self.dragSourceIndex then firstError = attempt(firstError, self._FinishDrag, self, false) end
     Event.Logic.Unsubscribe(self.dragEventID)
-    self:_ClearDropHover()
+    firstError = attempt(firstError, self._ClearDropHover, self)
     if self.root then
-        Tooltip.unregisterContext(self.root)
+        firstError = attempt(firstError, Tooltip.destroyOwned, self.root)
+        firstError = attempt(firstError, Tooltip.unregisterContext, self.root)
         self.tooltipContext = nil
     end
     for index = #self.slots, 1, -1 do
-        self.slots[index]:Destroy()
+        local slot = self.slots[index]
+        firstError = attempt(firstError, slot.Destroy, slot)
     end
     self.slots = {}
     self.entries = {}
     self.parentTooltipContext = nil
+    self.dragSourceIndex = nil
+    self.dragCaptureWasPressed = false
+    if self.dragCapture then
+        firstError = attempt(firstError, Components.destroy, self.dragCapture, self.overlayInterfaceID)
+        self.dragCapture = nil
+    end
     if self.dragSprite then
-        WorldMap.untrack(self.dragSprite)
-        if ui.Interfaces:GetInterface(self.overlayInterfaceID) ~= nil then self.dragSprite:Destroy() end
+        firstError = attempt(firstError, Components.destroy, self.dragSprite, self.overlayInterfaceID)
         self.dragSprite = nil
     end
     self.overlayParent = nil
     if self.root then
-        WorldMap.untrack(self.root)
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        firstError = attempt(firstError, Components.destroy, self.root, self.interfaceID)
         self.root = nil
     end
+    self.onDrop = nil
+    self.tooltipOption = nil
+    if firstError ~= nil then error(firstError, 0) end
 end
 
 return ItemGrid

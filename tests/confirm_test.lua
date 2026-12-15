@@ -92,7 +92,7 @@ local function button(window, label)
     return nil
 end
 
-local parent = { id = "c" }
+local parent = Interfaces.component({ id = "c" })
 
 local staticHost = Interfaces.component({ id = "confirm-static" })
 local nativeHost = ui.Layer.new(staticHost)

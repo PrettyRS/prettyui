@@ -39,24 +39,25 @@ function SpriteButton.new(parent, spriteName, action, options)
 
     self.interfaceID = parent.interfaceID
     self.root = Components.new(ui.Sprite, parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(options.width or options.size or DEFAULT_SIZE, options.height or options.size or DEFAULT_SIZE)
     self.root.clickthrough = self.disabled and not self.toggleable
     Wheel.bind(self.root, options)
 
-    self.root:Subscribe(ui.Hook.ONMOUSEOVER, function()
+    Components.subscribe(self.root, ui.Hook.ONMOUSEOVER, "prettyui_control", function()
         if self.disabled and not self.toggleable then return false end
         self.hovered = true
         self:_UpdateState()
         return true
     end)
-    self.root:Subscribe(ui.Hook.ONMOUSELEAVE, function()
+    Components.subscribe(self.root, ui.Hook.ONMOUSELEAVE, "prettyui_control", function()
         self.hovered = false
         self.pressed = false
         self:_UpdateState()
         return true
     end)
-    self.root:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(self.root, ui.Hook.ONCLICK, "prettyui_control", function()
         if self.disabled and not self.toggleable then return false end
         self.pressed = true
         if self.toggleable then self.disabled = not self.disabled end
@@ -64,7 +65,7 @@ function SpriteButton.new(parent, spriteName, action, options)
         if self.action then self.action(self, not self.disabled) end
         return false
     end)
-    self.root:Subscribe(ui.Hook.ONRELEASE, function()
+    Components.subscribe(self.root, ui.Hook.ONRELEASE, "prettyui_control", function()
         self.pressed = false
         self:_UpdateState()
         return false
@@ -116,9 +117,11 @@ function SpriteButton:SetTooltip(value)
 end
 
 function SpriteButton:Destroy()
+    Tooltip.releaseOwner(self)
     Tooltip.unbind(self)
+    self.action = nil
     if self.root then
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
     end
 end

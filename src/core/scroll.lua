@@ -1,4 +1,5 @@
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local clamp = require("src/core/math").clamp
 local InterfaceMouse = require("src/core/mouse")
 local Sprites = require("src/core/sprites")
@@ -74,10 +75,9 @@ function Scroll.findContaining(context)
     return nil
 end
 
-local function buildScroll(parent, options)
+local function buildScroll(parent, options, self)
     options = options or {}
 
-    local self = setmetatable({}, Scroll)
     self.parent = parent
     self.scrollable = options.scrollable ~= false
     self.scrollStep = options.scrollStep or 32
@@ -119,7 +119,7 @@ local function buildScroll(parent, options)
     self.upArrow.enabled = not self.clickthrough
     self.upArrow:SetPos(-BAR_WIDTH, 0, 1.0)
     self.upArrow:SetSize(BAR_WIDTH, ARROW_SIZE)
-    self.upArrow:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(self.upArrow, ui.Hook.ONCLICK, "prettyui_control", function()
         self:ScrollBy(-self.scrollStep)
         return false
     end)
@@ -129,7 +129,7 @@ local function buildScroll(parent, options)
     self.downArrow.enabled = not self.clickthrough
     self.downArrow:SetPos(-BAR_WIDTH, -ARROW_SIZE, 1.0, 1.0)
     self.downArrow:SetSize(BAR_WIDTH, ARROW_SIZE)
-    self.downArrow:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(self.downArrow, ui.Hook.ONCLICK, "prettyui_control", function()
         self:ScrollBy(self.scrollStep)
         return false
     end)
@@ -180,7 +180,7 @@ local function buildScroll(parent, options)
         )
     end
 
-    self.thumbDrag:Subscribe(ui.Hook.ONCLICK, function(component, x, y)
+    Components.subscribe(self.thumbDrag, ui.Hook.ONCLICK, "prettyui_control", function(component, x, y)
         if self.clickthrough or not self.scrollbarVisible then return true end
         InterfaceMouse.BeginScreenCapture(component, x, y)
         local mouse = InterfaceMouse.GetPosition(component, x, y)
@@ -188,16 +188,25 @@ local function buildScroll(parent, options)
         self.thumbCaptureExpanded = false
         return false
     end)
-    self.thumbDrag:Subscribe(
+    Components.subscribe(
+        self.thumbDrag,
         ui.Hook.ONHOLD,
+        "prettyui_control",
         function(component, x, y)
             return self:_UpdateDrag(component, x, y)
         end
     )
-    self.thumbDrag:Subscribe(ui.Hook.ONRELEASE, function() return self:_StopDrag() end)
-    self.thumbDrag:Subscribe(ui.Hook.ONDRAGCOMPLETE, function() return self:_StopDrag() end)
+    Components.subscribe(self.thumbDrag, ui.Hook.ONRELEASE, "prettyui_control", function() return self:_StopDrag() end)
+    Components.subscribe(
+        self.thumbDrag,
+        ui.Hook.ONDRAGCOMPLETE,
+        "prettyui_control",
+        function()
+            return self:_StopDrag()
+        end
+    )
 
-    self.track:Subscribe(ui.Hook.ONCLICK, function(_, _, clickY)
+    Components.subscribe(self.track, ui.Hook.ONCLICK, "prettyui_control", function(_, _, clickY)
         local thumbTravel = self.trackHeight - self.thumbHeight
         local maxScroll = self.scrollHeight - self.height
         if thumbTravel > 0 then
@@ -216,12 +225,12 @@ local function buildScroll(parent, options)
         return true
     end
     self._onScrollWheel = onWheel
-    self.viewport:Subscribe(ui.Hook.ONSCROLLWHEEL, onWheel)
-    self.content:Subscribe(ui.Hook.ONSCROLLWHEEL, onWheel)
-    self.track:Subscribe(ui.Hook.ONSCROLLWHEEL, onWheel)
-    self.thumbDrag:Subscribe(ui.Hook.ONSCROLLWHEEL, onWheel)
-    self.upArrow:Subscribe(ui.Hook.ONSCROLLWHEEL, onWheel)
-    self.downArrow:Subscribe(ui.Hook.ONSCROLLWHEEL, onWheel)
+    Components.subscribe(self.viewport, ui.Hook.ONSCROLLWHEEL, "prettyui_control", onWheel)
+    Components.subscribe(self.content, ui.Hook.ONSCROLLWHEEL, "prettyui_control", onWheel)
+    Components.subscribe(self.track, ui.Hook.ONSCROLLWHEEL, "prettyui_control", onWheel)
+    Components.subscribe(self.thumbDrag, ui.Hook.ONSCROLLWHEEL, "prettyui_control", onWheel)
+    Components.subscribe(self.upArrow, ui.Hook.ONSCROLLWHEEL, "prettyui_control", onWheel)
+    Components.subscribe(self.downArrow, ui.Hook.ONSCROLLWHEEL, "prettyui_control", onWheel)
 
     self:Refresh()
     WorldMap.watch(self, function(suspended)
@@ -236,7 +245,13 @@ end
 
 function Scroll.new(parent, options)
     return Components.withBatch(parent, function()
-        return buildScroll(parent, options)
+        local self = setmetatable({}, Scroll)
+        local ok, result = pcall(buildScroll, parent, options, self)
+        if not ok then
+            pcall(Scroll.Destroy, self)
+            error(result, 0)
+        end
+        return result
     end)
 end
 
@@ -301,7 +316,7 @@ end
 function Scroll:UnregisterClipTarget(target)
     for index = #self.clipTargets, 1, -1 do
         if self.clipTargets[index] == target then
-            if target.root and ui.Interfaces:GetInterface(target.interfaceID) ~= nil then
+            if target.root and Lifetime.available(Lifetime.scope(target.root)) then
                 target:_SetContentClipped(false)
             end
             table.remove(self.clipTargets, index)
@@ -339,8 +354,8 @@ function Scroll:_LayoutThumbDrag()
         or self.root == nil
         or self.track == nil
         or self.thumb == nil
-        or ui.Interfaces:GetInterface(self.interfaceID) == nil
-        or ui.Interfaces:GetInterface(self.overlayInterfaceID) == nil
+        or Lifetime.available(Lifetime.scope(self.root)) == nil
+        or Lifetime.available(Lifetime.scope(self.thumbDrag)) == nil
     then
         return
     end
@@ -512,8 +527,8 @@ end
 
 function Scroll:Destroy()
     WorldMap.unwatch(self)
-    self:_StopDrag()
-    scrollByContent[self.content] = nil
+    if self.thumbDrag then self:_StopDrag() end
+    if self.content then scrollByContent[self.content] = nil end
     if self.parentScroll then
         self.parentScroll.childScrolls[self] = nil
         self.parentScroll = nil
@@ -523,20 +538,25 @@ function Scroll:Destroy()
     end
     self.childScrolls = {}
     if self.thumbDrag then
-        WorldMap.untrack(self.thumbDrag)
         if self.ownerWindow then self.ownerWindow:_UnregisterOverlay(self.thumbDrag) end
-        if ui.Interfaces:GetInterface(self.overlayInterfaceID) ~= nil then self.thumbDrag:Destroy() end
+        Components.destroy(self.thumbDrag, self.overlayInterfaceID)
         self.thumbDrag = nil
     end
     if self.root then
-        WorldMap.untrack(self.root)
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
     end
     self.clipTargets = {}
     self.widthTargets = {}
     self.ownerWindow = nil
     self.overlayParent = nil
+    self.parentWheelHandler = nil
+    self._onScrollWheel = nil
+    self.onLayout = nil
+    self.isVisible = nil
+    self.position = nil
+    self.viewport = nil
+    self.content = nil
     self.parent = nil
 end
 

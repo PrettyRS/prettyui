@@ -9,12 +9,17 @@ local Native = require("src/nis/native")
 local Tooltip = require("src/tooltip")
 local NativeInterfaceSettings = require("src/core/native_interface_settings")
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local WorldMap = require("src/core/world_map")
 local Trace = require("src/nis/dock_trace")
 
 local NisDrag = {}
 local activePanel
 local EVENT_ID = "prettyui_nis_panel_drag"
+
+local function nativeAvailable(component)
+    return component ~= nil and Lifetime.available(Lifetime.scope(component)) ~= nil
+end
 
 local function locked(panel)
     if WorldMap.isSuspended() or panel.locked then return true end
@@ -344,6 +349,26 @@ local function unsubscribe(panel)
     Event.WindowFocusChanged.Unsubscribe(EVENT_ID)
 end
 
+local function subscribe(panel, onLogic)
+    activePanel = panel
+    local ok, problem = pcall(function()
+        Event.Logic.Subscribe(EVENT_ID, onLogic)
+        Event.KeyDown.Subscribe(EVENT_ID, function(event)
+            if event.gameKey == GameKey.ESCAPE then panel:_CancelDrag() end
+        end)
+        Event.WindowFocusChanged.Subscribe(EVENT_ID, function(event)
+            if event.hasFocus == false then panel:_CancelDrag() end
+        end)
+    end)
+    if ok then return end
+    pcall(panel._CancelDrag, panel)
+    pcall(function() Event.Logic.Unsubscribe(EVENT_ID) end)
+    pcall(function() Event.KeyDown.Unsubscribe(EVENT_ID) end)
+    pcall(function() Event.WindowFocusChanged.Unsubscribe(EVENT_ID) end)
+    if activePanel == panel then activePanel = nil end
+    error(problem, 0)
+end
+
 local function settleDrop(panel, drag, loaded, target, nisTarget)
     if not loaded then
         panel._nisTabTransaction = nil
@@ -400,7 +425,7 @@ function NisDrag.install(NisPanel)
         local drag = self.dragState or self._nisTabPress
         if not drag then return false end
         if WorldMap.isSuspended() then return true end
-        if ui.Interfaces:GetInterface(self.interfaceID) == nil then
+        if not nativeAvailable(self.root) then
             self:Destroy()
             return true
         end
@@ -427,7 +452,7 @@ function NisDrag.install(NisPanel)
         if
             locked(self)
             or self.root == nil
-            or ui.Interfaces:GetInterface(self.interfaceID) == nil
+            or not nativeAvailable(self.root)
             or self.root.hidden
             or self.root.visibleGlobal == false
         then
@@ -480,8 +505,7 @@ function NisDrag.install(NisPanel)
         root:MoveToFront()
         component:MoveToFront()
         self:_SyncOverlays(false)
-        activePanel = self
-        Event.Logic.Subscribe(EVENT_ID, function()
+        subscribe(self, function()
             if self:_CheckDragEnvironment() then return end
             local drag = self.dragState
             if not drag then return end
@@ -495,12 +519,6 @@ function NisDrag.install(NisPanel)
                 collectSpaces(self, drag)
                 preview(self, drag)
             end
-        end)
-        Event.KeyDown.Subscribe(EVENT_ID, function(event)
-            if event.gameKey == GameKey.ESCAPE then self:_CancelDrag() end
-        end)
-        Event.WindowFocusChanged.Subscribe(EVENT_ID, function(event)
-            if event.hasFocus == false then self:_CancelDrag() end
         end)
         return false
     end
@@ -541,7 +559,7 @@ function NisDrag.install(NisPanel)
         if commit and self:_CheckDragEnvironment() then return false end
         drag.traceCommit = commit
         traceRelease(self, drag, "release-before-validation", "pending")
-        local loaded = ui.Interfaces:GetInterface(self.interfaceID) ~= nil
+        local loaded = nativeAvailable(self.root)
         if loaded and commit and drag.moved then
             local px, py = pointer(self, component, x, y)
             if px then
@@ -567,7 +585,7 @@ function NisDrag.install(NisPanel)
             self.dragFeedback:Destroy()
             self.dragFeedback = nil
         end
-        if self.root and ui.Interfaces:GetInterface(self.interfaceID) ~= nil then
+        if nativeAvailable(self.root) then
             if self._nisNative then
                 -- The native-tab transaction is settled above. Save its final
                 -- membership/selection now; intermediate docking skips it.
@@ -578,13 +596,16 @@ function NisDrag.install(NisPanel)
                 self:_SyncOverlays(self.root.hidden == true)
             end
         end
-        if self._nisGroup then
-            NisGroup.notify(self)
-        else
-            self:_NotifyBoundsChange()
+        if nativeAvailable(self.root) then
+            if self._nisGroup then
+                NisGroup.notify(self)
+            else
+                self:_NotifyBoundsChange()
+            end
+            self:_SyncDragLayer()
         end
-        self:_SyncDragLayer()
         traceRelease(self, drag, "release-after-settlement", commit and outcome or "cancel")
+        if not nativeAvailable(self.root) then self:Destroy() end
         return false
     end
 
@@ -619,16 +640,9 @@ function NisDrag.install(NisPanel)
             scale = scaleSetting(),
         }
         if tab then tab.dragOwner = self end
-        activePanel = self
-        Event.Logic.Subscribe(EVENT_ID, function()
+        subscribe(self, function()
             if self:_CheckDragEnvironment() then return end
             if self._nisTabPress and self._nisTabPress.dragging then self:_MoveNativeTabDrag() end
-        end)
-        Event.KeyDown.Subscribe(EVENT_ID, function(event)
-            if event.gameKey == GameKey.ESCAPE then self:_CancelDrag() end
-        end)
-        Event.WindowFocusChanged.Subscribe(EVENT_ID, function(event)
-            if event.hasFocus == false then self:_CancelDrag() end
         end)
         return false
     end
@@ -746,16 +760,25 @@ function NisDrag.install(NisPanel)
             self.dragFeedback:Destroy()
             self.dragFeedback = nil
         end
-        if self._nisNative then Native.finishTabDrag(self, commit == false and press.snapshot or nil) end
+        if self._nisNative then
+            if nativeAvailable(self.root) then
+                Native.finishTabDrag(self, commit == false and press.snapshot or nil)
+            else
+                Native.detach(self)
+            end
+        end
         if press.dragging and press.tab then
             press.tab.retained = nil
-            if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then
-                press.component:SetSize(40, 28)
+            if nativeAvailable(self.root) then
+                if nativeAvailable(press.component) then press.component:SetSize(40, 28) end
+                Native.sync(self)
+            else
+                press.tab:Release()
             end
-            Native.sync(self)
         end
         if press.tab then press.tab.dragOwner = nil end
         traceTabRelease(traced, self, press, "tab-release-after", commit, x, y)
+        if not nativeAvailable(self.root) then self:Destroy() end
         return false
     end
 
@@ -770,7 +793,7 @@ function NisDrag.install(NisPanel)
             or member._nisGroup ~= self._nisGroup
             or locked(member)
             or self.locked
-            or ui.Interfaces:GetInterface(member.interfaceID) == nil
+            or not nativeAvailable(member.root)
         then
             return false
         end
@@ -803,19 +826,12 @@ function NisDrag.install(NisPanel)
         member._nisTabPress = press
         self._nisTabPress = press
         if tab then tab.dragOwner = member end
-        activePanel = member
-        Event.Logic.Subscribe(EVENT_ID, function()
+        subscribe(member, function()
             if member._nisTabPress ~= press then return end
             if member:_CheckDragEnvironment() then return end
             -- Poll only an established drag, never a click awaiting release.
             if press.dragging then member:_MoveNisTabDrag() end
             if press.dragging then member._nisTabs:StepDrag() end
-        end)
-        Event.KeyDown.Subscribe(EVENT_ID, function(event)
-            if event.gameKey == GameKey.ESCAPE then member:_CancelDrag() end
-        end)
-        Event.WindowFocusChanged.Subscribe(EVENT_ID, function(event)
-            if event.hasFocus == false then member:_CancelDrag() end
         end)
         return false
     end
@@ -927,20 +943,21 @@ function NisDrag.install(NisPanel)
             member.dragFeedback:Destroy()
             member.dragFeedback = nil
         end
-        if commit == false and press.snapshot then
-            if press.dragging then
-                NisGroup.restore(press.snapshot)
-            else
-                NisGroup.select(press.snapshot.active)
+        if nativeAvailable(member.root) then
+            if commit == false and press.snapshot then
+                if press.dragging then
+                    NisGroup.restore(press.snapshot)
+                else
+                    NisGroup.select(press.snapshot.active)
+                end
             end
-        end
-        local group = member._nisGroup
-        if group then group.active._nisTabs:Refresh(group.members, group.active) end
-        if group then NisGroup.notify(member) end
-        if member.root and ui.Interfaces:GetInterface(member.interfaceID) ~= nil then
+            local group = member._nisGroup
+            if group then group.active._nisTabs:Refresh(group.members, group.active) end
+            if group then NisGroup.notify(member) end
             member:_SyncOverlays(member.root.hidden == true)
         end
         traceTabRelease(traced, member, press, "tab-release-after", commit, x, y)
+        if not nativeAvailable(member.root) then member:Destroy() end
         return false
     end
 end
