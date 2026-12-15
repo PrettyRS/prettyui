@@ -2,7 +2,6 @@ local InterfaceMouse = require("src/core/mouse")
 local Sprites = require("src/core/sprites")
 local clamp = require("src/core/math").clamp
 local Components = require("src/core/components")
-local WorldMap = require("src/core/world_map")
 
 local PrettyMiniMenu = {}
 
@@ -201,10 +200,9 @@ local function releaseOverlay(menuOverlay)
     local root = menuOverlay.root
     menuOverlay.root = nil
     local destroyed, failure = true, nil
-    if root ~= nil and ui.Interfaces:GetInterface(menuOverlay.interfaceID) ~= nil then
-        destroyed, failure = pcall(root.Destroy, root)
+    if root ~= nil then
+        destroyed, failure = pcall(Components.destroy, root, menuOverlay.interfaceID)
     end
-    if destroyed and root ~= nil then WorldMap.untrack(root) end
     -- Restore native bounds even if destroying a plugin component fails.
     restoreNativeMouseLeaveLayer(menuOverlay)
     if not destroyed then error(failure, 0) end
@@ -218,9 +216,9 @@ end
 
 local function reset()
     local state = activeMenu
-    if state ~= nil and state.pointerLayer ~= nil and nativeComponent(state.pointerLayerID) == state.pointerLayer then
-        state.pointerLayer:Unsubscribe(ui.Hook.ONMOUSEOVER, EVENT_ID)
-        state.pointerLayer:Unsubscribe(ui.Hook.ONMOUSEREPEAT, EVENT_ID)
+    if state ~= nil and state.pointerLayer ~= nil then
+        Components.unsubscribe(state.pointerLayer, ui.Hook.ONMOUSEOVER, EVENT_ID)
+        Components.unsubscribe(state.pointerLayer, ui.Hook.ONMOUSEREPEAT, EVENT_ID)
     end
     activeMenu = nil
     parentsByEntry = {}
@@ -348,23 +346,30 @@ local function mountOverlay(menuOverlay, state)
 
         local row = { root = rowRoot, background = background, label = label }
         menuOverlay.rows[rowIndex] = row
-        rowRoot:Subscribe(ui.Hook.ONMOUSEOVER, function()
+        Components.subscribe(rowRoot, ui.Hook.ONMOUSEOVER, "prettyui_control", function()
             setRowHovered(row, true)
             return false
         end)
-        rowRoot:Subscribe(ui.Hook.ONMOUSEREPEAT, function()
+        Components.subscribe(rowRoot, ui.Hook.ONMOUSEREPEAT, "prettyui_control", function()
             setRowHovered(row, true)
             return false
         end)
-        rowRoot:Subscribe(ui.Hook.ONMOUSELEAVE, function()
+        Components.subscribe(rowRoot, ui.Hook.ONMOUSELEAVE, "prettyui_control", function()
             setRowHovered(row, false)
             return false
         end)
-        rowRoot:Subscribe(ui.Hook.ONCLICK, function()
-            return selectChild(menuOverlay, row)
-        end)
-        rowRoot:Subscribe(
+        Components.subscribe(
+            rowRoot,
+            ui.Hook.ONCLICK,
+            "prettyui_control",
+            function()
+                return selectChild(menuOverlay, row)
+            end
+        )
+        Components.subscribe(
+            rowRoot,
             ui.Hook.ONSCROLLWHEEL,
+            "prettyui_control",
             function(_, delta)
                 return scrollRows(menuOverlay, delta)
             end
@@ -375,9 +380,14 @@ local function mountOverlay(menuOverlay, state)
         edge:MoveToFront()
     end
 
-    root:Subscribe(ui.Hook.ONSCROLLWHEEL, function(_, delta)
-        return scrollRows(menuOverlay, delta)
-    end)
+    Components.subscribe(
+        root,
+        ui.Hook.ONSCROLLWHEEL,
+        "prettyui_control",
+        function(_, delta)
+            return scrollRows(menuOverlay, delta)
+        end
+    )
     refreshRows(menuOverlay)
     root:MoveToFront()
 end
@@ -461,8 +471,8 @@ local function calibratePointer(state, component, x, y)
     if overlay ~= nil then destroyOverlay() end
     placeNativeMenu(state, InterfaceMouse.FromRawPosition(state.openPointer))
     state.openPointer = nil
-    state.pointerLayer:Unsubscribe(ui.Hook.ONMOUSEOVER, EVENT_ID)
-    state.pointerLayer:Unsubscribe(ui.Hook.ONMOUSEREPEAT, EVENT_ID)
+    Components.unsubscribe(state.pointerLayer, ui.Hook.ONMOUSEOVER, EVENT_ID)
+    Components.unsubscribe(state.pointerLayer, ui.Hook.ONMOUSEREPEAT, EVENT_ID)
     state.pointerLayer = nil
     return true
 end
@@ -515,8 +525,8 @@ local function onOpened(event)
         local function onPointer(component, x, y)
             return calibratePointer(state, component, x, y)
         end
-        pointerLayer:Subscribe(ui.Hook.ONMOUSEOVER, EVENT_ID, onPointer)
-        pointerLayer:Subscribe(ui.Hook.ONMOUSEREPEAT, EVENT_ID, onPointer)
+        Components.subscribe(pointerLayer, ui.Hook.ONMOUSEOVER, EVENT_ID, onPointer)
+        Components.subscribe(pointerLayer, ui.Hook.ONMOUSEREPEAT, EVENT_ID, onPointer)
     else
         placeNativeMenu(state, InterfaceMouse.FromRawPosition(raw))
     end

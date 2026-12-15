@@ -78,9 +78,11 @@ local function component(parent, kind, categoryID, dynamicID)
     function result:SetScrollPos(x, y)
         self.scrollX, self.scrollY = x, y
     end
-    function result:Subscribe(hook, idOrCallback, callback)
-        self.subscriptions[hook] = callback or idOrCallback
+    function result:Subscribe(hook, name, callback)
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][name] = callback
     end
+    function result:Unsubscribe(hook, name) self.subscriptions[hook][name] = nil end
     function result:MoveToFront() moveInRenderOrder(self, true) end
     function result:MoveToBack() moveInRenderOrder(self, false) end
     function result:Destroy()
@@ -168,6 +170,9 @@ package.loaded["src/tooltip"] = {
     bind = function() return nil end,
     set = function() return true end,
     unbind = function() return true end,
+    own = function() end,
+    releaseOwner = function() end,
+    destroyOwned = function() end,
 }
 
 -- Sample an occupied label point after painting native siblings in category
@@ -226,11 +231,11 @@ expect(labelAt(list.root, 12, 37), "Enabled", "legacy list paints its custom-col
 
 expect(list.rows[2].background.rgba, 10, "entry background colour renders")
 expect(list.rows[2].label.rgba, 13, "entry text colour renders")
-list.rows[2].root.subscriptions[ui.Hook.ONMOUSEOVER]()
+list.rows[2].root.subscriptions[ui.Hook.ONMOUSEOVER].prettyui_control()
 expect(list.rows[2].background.rgba, 11, "entry hover colour renders")
-list.rows[2].root.subscriptions[ui.Hook.ONMOUSELEAVE]()
+list.rows[2].root.subscriptions[ui.Hook.ONMOUSELEAVE].prettyui_control()
 expect(list.rows[2].background.rgba, 10, "entry background restores after hover")
-list.rows[2].root.subscriptions[ui.Hook.ONCLICK]()
+list.rows[2].root.subscriptions[ui.Hook.ONCLICK].prettyui_control()
 expect(list.rows[2].background.rgba, 12, "entry selected colour renders")
 expect(
     table.concat(selectionChanges, ", "),
@@ -239,17 +244,52 @@ expect(
 )
 
 local wheel = ui.Hook.ONSCROLLWHEEL
-list.rows[1].background.subscriptions[wheel](list.rows[1].background, 1)
+list.rows[1].background.subscriptions[wheel].prettyui_control(list.rows[1].background, 1)
 expect(list.scrollY, 24, "selected row backgrounds forward wheel scrolling")
 
-list.rows[3].label.subscriptions[wheel](list.rows[3].label, 1)
+list.rows[3].label.subscriptions[wheel].prettyui_control(list.rows[3].label, 1)
 expect(list.scrollY, 48, "disabled row labels forward wheel scrolling")
 
-list.viewport.subscriptions[wheel](list.viewport, 1)
+list.viewport.subscriptions[wheel].prettyui_control(list.viewport, 1)
 expect(list.scrollY, 50, "the exposed viewport forwards wheel scrolling to the limit")
 list:SetScrollPosition(0)
 list:SetEntryIcon(1, 42)
 expect(labelAt(list.root, 35, 13), "Selected", "legacy list keeps rebuilt labels above backgrounds")
+
+-- A batch visibility change rebuilds the rows once, or not at all.
+local mountedRow = list.rows[1].root
+list.rows[1].root.subscriptions[ui.Hook.ONMOUSEOVER].prettyui_control()
+expect(list.rows[1].background.rgba, 3, "mounted row shows its hover colour")
+list:_SetEntriesVisible({ [1] = true, [4] = true })
+expect(list.rows[1].root, mountedRow, "unchanged batch visibility keeps the mounted rows")
+expect(list.rows[1].background.rgba, 0, "unchanged batch visibility repaints a stale hover colour")
+local rowsBuilt = 0
+local layerNew = ui.Layer.new
+ui.Layer.new = function(...)
+    rowsBuilt = rowsBuilt + 1
+    return layerNew(...)
+end
+list:_SetEntriesVisible({ [2] = false, [4] = false, [5] = false, [99] = true })
+ui.Layer.new = layerNew
+expect(rowsBuilt, 3, "batch visibility change builds each remaining row once")
+expect(#list.rows, 3, "batch visibility change excludes every hidden row")
+expect(list.rows[2].entry.id, 3, "batch visibility change retains entry order")
+expect(list.entriesByID[2].selected, false, "hiding an entry in a batch clears its selection")
+
+-- A batch whose rebuild failed must not leave later identical batches empty.
+local batchTextNew = ui.Text.new
+ui.Text.new = function() error("injected batch failure") end
+local batchBuilt = pcall(list._SetEntriesVisible, list, { [4] = true })
+ui.Text.new = batchTextNew
+expect(batchBuilt, false, "failed batch rebuild propagates")
+expect(#list.rows, 0, "failed batch rebuild leaves no rows")
+list:_SetEntriesVisible({ [4] = true })
+expect(#list.rows, 4, "repeating a failed batch remounts the rows")
+
+-- Resizing keeps the scroll area in step without waiting for a rebuild.
+list:SetSize(300, 200)
+expect(list.viewport.scrollWidth, 298, "resize updates the scroll width")
+expect(list.viewport.scrollHeight, 198, "resize updates the scroll height")
 
 local neighbor = ui.Layer.new(parent)
 local large = List.new(parent, { categoryID = "auto", width = 240, height = 96 })
@@ -290,7 +330,7 @@ expect(
 large:SetScrollPosition(0)
 local rawExtension = ui.Layer.new(large.rows[1].root)
 expect(rawExtension.categoryID, 0, "raw row extensions inherit category zero")
-large.rows[1400].root.subscriptions[ui.Hook.ONCLICK]()
+large.rows[1400].root.subscriptions[ui.Hook.ONCLICK].prettyui_control()
 expect(large.entriesByID[1400].selected, true, "last row can be selected")
 
 local oldRow = large.rows[2].root

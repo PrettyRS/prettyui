@@ -1,6 +1,5 @@
 local Tooltip = require("src/tooltip")
 local Components = require("src/core/components")
-local WorldMap = require("src/core/world_map")
 
 local BuffBar = {}
 
@@ -332,8 +331,7 @@ local function destroyEntry(bar, entry)
     cancelPendingTooltip(entry)
     forEachVisual(entry, function(component)
         setComponentOwned(bar, component, nil)
-        WorldMap.untrack(component)
-        component:Destroy()
+        Components.destroy(component)
     end)
     if entry.tooltip ~= nil then
         setComponentOwned(bar, entry.tooltip.root, nil)
@@ -341,8 +339,7 @@ local function destroyEntry(bar, entry)
     end
     if entry.tooltipTarget ~= nil then
         setComponentOwned(bar, entry.tooltipTarget, nil)
-        WorldMap.untrack(entry.tooltipTarget)
-        entry.tooltipTarget:Destroy()
+        Components.destroy(entry.tooltipTarget)
     end
     bar.entriesByID[entry.id] = nil
 
@@ -430,8 +427,7 @@ local function setTooltip(bar, entry, value, deferLayout)
     if value == nil then
         if entry.tooltipTarget ~= nil then
             setComponentOwned(bar, entry.tooltipTarget, nil)
-            WorldMap.untrack(entry.tooltipTarget)
-            entry.tooltipTarget:Destroy()
+            Components.destroy(entry.tooltipTarget)
             entry.tooltipTarget = nil
         end
         return true

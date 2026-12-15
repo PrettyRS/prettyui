@@ -43,6 +43,7 @@ function TextField.new(parent, options)
 
     self.interfaceID = parent.interfaceID
     self.root = Components.new(ui.InputField, parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root.stylesheetID = options.stylesheetID or id.StyleSheet.INPUT_DEFAULT
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(
@@ -71,7 +72,7 @@ function TextField.new(parent, options)
         self.root.containerSprite.isTiling = true
     end
 
-    self.root:Subscribe(ui.Hook.ONCONTENTCHANGED, function(_, reason, content)
+    Components.subscribe(self.root, ui.Hook.ONCONTENTCHANGED, "prettyui_control", function(_, reason, content)
         if self._suppressCallbacks then return false end
         if self.onChange then self.onChange(self, reason, content) end
         if self.onSubmit and reason == ui.InputFieldActionResult.SUBMIT then
@@ -148,14 +149,16 @@ function TextField:SetTooltip(value)
 end
 
 function TextField:Destroy()
+    Tooltip.releaseOwner(self)
     if self._scrollController then
         self._scrollController:UnregisterClipTarget(self)
         self._scrollController = nil
     end
     self._unclippedAppearance = nil
     Tooltip.unbind(self)
+    self.onChange, self.onSubmit = nil, nil
     if self.root then
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
     end
 end

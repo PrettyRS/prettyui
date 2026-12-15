@@ -15,6 +15,7 @@ local function component(parent, kind, categoryID, dynamicID)
             SetOpCursor = function() end,
         },
         cursorConfig = {},
+        subscriptions = {},
     }
     function result:SetPos(x, y, xAnchor, yAnchor)
         self.x, self.y, self.xAnchor, self.yAnchor = x, y, xAnchor, yAnchor
@@ -29,7 +30,11 @@ local function component(parent, kind, categoryID, dynamicID)
     function result:SetScrollPos(x, y)
         self.scrollX, self.scrollY = x, y
     end
-    function result.Subscribe() end
+    function result:Subscribe(hook, key, callback)
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][key] = callback
+    end
+    function result:Unsubscribe(hook, key) self.subscriptions[hook][key] = nil end
     function result.MoveToFront() end
     function result:Destroy()
         if self.destroyed then return end
@@ -125,6 +130,9 @@ package.loaded["src/tooltip"] = {
     unbind = function() return true end,
     unregisterContext = function() end,
     hideContextTooltips = function(collection) hiddenTooltipContexts[collection] = true end,
+    own = function() end,
+    releaseOwner = function() end,
+    destroyOwned = function() end,
 }
 package.loaded["src/core/wheel"] = {
     bind = function() end,

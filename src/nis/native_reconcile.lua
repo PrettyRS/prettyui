@@ -63,6 +63,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         host.nativeSlides = {}
         if host.grouped then TabLayout.track(host.tabs, host.nativeLayout) end
         host.chrome = chrome or Components.new(ui.Layer, group.area, { _categoryPolicy = "auto" })
+        host.chromeInterfaceID = group.area.interfaceID
         if not chrome then
             host.chrome.clickthrough, host.chrome.enabled = true, false
             Components.setHidden(host.chrome, true)
@@ -612,7 +613,8 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
             if not group.frames[host.key] then byFrame[host.key] = nil end
             nativeTabs[host.key] = host.nativeTab
             for _, key in ipairs({ "tabBuffer", "seam", "divider" }) do
-                if host[key] and live(group) then host[key]:Destroy() end
+                Components.destroy(host[key], key == "seam" and host.owner or host.chromeInterfaceID)
+                host[key] = nil
             end
         end
         return savedFlags, oldTabs, oldOverflows, nativeTabs
@@ -641,7 +643,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
     local function rebuildMemberTab(group, panel, host, tabs)
         local tab = tabs[host.key]
         if tab then
-            if tab.visual and live(group) then tab.visual:Destroy() end
+            Components.destroy(tab.visual, tab.frameID)
             makeVisual(tab, host, panel.tabIcon or art.defaultIcon)
             tabs[host.key] = nil
         else
@@ -665,7 +667,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         for _, host in ipairs(hosts) do
             local tab = nativeTabs[host.key]
             if tab and not group.grouped then
-                if tab.visual and live(group) then tab.visual:Destroy() end
+                Components.destroy(tab.visual, tab.frameID)
                 makeVisual(tab, host, host.nativeIcon)
                 host.nativeTab = tab
                 nativeTabs[host.key] = nil
@@ -775,7 +777,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
             view:Destroy()
         end
         for _, oldHost in pairs(previous) do
-            if oldHost.chrome and live(group) then oldHost.chrome:Destroy() end
+            Components.destroy(oldHost.chrome, oldHost.chromeInterfaceID)
         end
         restoreActiveAfterRebuild(group, hosts, active)
         -- Native drop scripts may raise their frame after Logic. Present the new
@@ -830,19 +832,23 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         return true
     end
 
-    local function restoreRootInset(saved)
-        if not saved.baselineReset or not sameLayout(saved.component, saved.original) then
-            error("native script overwrote tab inset")
+    local function restoreRootInset(saved, oldWidth, oldHeight)
+        local ownResize = false
+        if oldWidth then
+            local expected = saved.inset
+            local width, height = expected[7], expected[8]
+            expected[7], expected[8] = oldWidth, oldHeight
+            ownResize = sameLayout(saved.component, expected)
+            expected[7], expected[8] = width, height
         end
-        local parent, expected = saved.component.parent, saved.inset
-        if parent.width * expected[9] + expected[7] <= 0 or parent.height * expected[10] + expected[8] <= 0 then
-            error("native content root resized below its bounds")
+        if not ownResize and (not saved.baselineReset or not sameLayout(saved.component, saved.original)) then
+            error("native script overwrote tab inset")
         end
         -- One baseline reset per lock/familiar-availability transition.
         -- Keep the allowance across idle ticks for deferred reflow.
         saved.baselineReset = nil
-        applyLayout(saved.component, expected)
-        if not sameLayout(saved.component, expected) then
+        applyLayout(saved.component, saved.inset)
+        if not sameLayout(saved.component, saved.inset) then
             error("native reflow did not retain tab inset")
         end
     end
@@ -852,13 +858,14 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         if not group.nativeRoots then return changed end
         for _, saved in ipairs(group.nativeRoots) do
             if saved.changed then
+                local oldWidth, oldHeight = Host.fitInset(saved)
                 local matches = sameLayout(saved.component, saved.inset)
                 if matches == nil then error("native content layout retired") end
                 if not matches then
-                    restoreRootInset(saved)
+                    restoreRootInset(saved, oldWidth, oldHeight)
                     changed = true
                 end
-                if saved.component.width <= 0 or saved.component.height <= 0 then
+                if saved.component.width < 0 or saved.component.height < 0 then
                     error("native content root resized below its bounds")
                 end
             end
@@ -866,17 +873,42 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         return changed
     end
 
+    local function nativeChildrenChanged(host, tabs)
+        local changed, count = false, 0
+        tabs:IterateDynamicComponents(function(child)
+            if not same(child.parent, tabs) then return false end
+            count = count + 1
+            local saved = host.nativeLayout[count]
+            if
+                not saved
+                or saved.component ~= child
+                or child.x ~= saved.x + saved.offset
+                or child.y ~= saved.y
+                or child.width ~= saved.width
+                or child.height ~= saved.height
+                or saved.tabIcon and spriteID(child) ~= saved.tabIcon
+            then
+                changed = true
+                return true
+            end
+            return false
+        end)
+        return changed or count ~= #host.children
+    end
+
     -- Native scripts can repaint rows after Logic, reusing components with new
     -- icons. Detect those changes before Draw updates artwork and input positions.
-    local function nativeRowChanged(group)
+    local function nativeRowChanged(group, quick)
         -- Either resident can repaint its native-only coordinates before the
         -- outgoing selection disappears. Reapply the same order to both.
         if group.selectionHandoff then return true end
         local selected = selectedFrame(group)
         if selected ~= group.current then return true end
         local host = group.hosts[selected]
-        if host and host.tabs.visible ~= host.grouped then return true end
-        if not host or not host.grouped then return false end
+        if not host then return false end
+        local tabs = ui.Interfaces:GetComponent(host.spec.TABS)
+        if not tabs or tabs.visible ~= host.grouped then return true end
+        if not host.grouped then return false end
         if
             group.incomingPreview
             and host.key == group.incomingPreview
@@ -884,35 +916,22 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         then
             return true
         end
-        if Divider.changed(host) then return true end
-        if not group.incomingPreview and Host.incomingPreview(group, host) then return true end
         if
             host.overflow
             and (
-                host.tabs.x ~= host.overflow.x
-                or host.tabs.width ~= host.overflow.width
-                or host.tabs.scrollX ~= host.overflow.scrollX
+                tabs.x ~= host.overflow.x
+                or tabs.y ~= host.overflow.y
+                or tabs.width ~= host.overflow.width
+                or tabs.scrollX ~= host.overflow.scrollX
                 or host.content.width ~= host.overflow.bandWidth
             )
         then
             return true
         end
-        local changed, count = false, 0
-        host.tabs:IterateDynamicComponents(function(child)
-            if not same(child.parent, host.tabs) then return false end
-            count = count + 1
-            local saved = host.nativeByKey[identity(child)]
-            if not saved or saved.component ~= child or child.x ~= saved.x + saved.offset then
-                changed = true
-                return true
-            end
-            if saved.tabIcon and spriteID(child) ~= saved.tabIcon then
-                changed = true
-                return true
-            end
-            return false
-        end)
-        return changed or count ~= #host.children
+        if quick then return nativeChildrenChanged(host, tabs) end
+        if Divider.changed(host) then return true end
+        if not group.incomingPreview and Host.incomingPreview(group, host) then return true end
+        return nativeChildrenChanged(host, tabs)
     end
 
     local function releaseGroup(group)
@@ -965,7 +984,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
             end
             if host.seam then
                 attempt(function()
-                    if live(group) then host.seam:Destroy() end
+                    Components.destroy(host.seam, host.owner)
                     host.seam = nil
                 end)
             end
@@ -979,7 +998,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
                 local owned = host[key]
                 if owned then
                     attempt(function()
-                        if live(group) then owned:Destroy() end
+                        Components.destroy(owned, key == "seam" and host.owner or host.chromeInterfaceID)
                         host[key] = nil
                     end)
                 end

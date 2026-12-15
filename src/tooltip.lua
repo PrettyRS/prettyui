@@ -1,4 +1,5 @@
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local Sprites = require("src/core/sprites")
 local clamp = require("src/core/math").clamp
 local WorldMap = require("src/core/world_map")
@@ -12,9 +13,133 @@ local OFFSET = 6
 local CURSOR_OFFSET = 12
 local DEFAULT_MAX_WIDTH = 240
 local FALLBACK_LINE_HEIGHT = 18
-local TEXT_COLOUR = 0xFFFFFFFF
+local TEXT_COLOUR = 0xE3D7CFFF
 local HOOK_ID = "prettyui_tooltip"
-local contexts = setmetatable({}, { __mode = "k" })
+local contexts = {}
+local lifetimeContexts = setmetatable({}, { __mode = "k" })
+local ownerRecords = setmetatable({}, { __mode = "k" })
+local ownerSequence = 0
+local destroyContext
+
+local function contextFor(collection)
+    local key = Lifetime.key(collection)
+    local context = key and contexts[key] or nil
+    if context and context.scope == Lifetime.scope(collection) then return context end
+    return nil
+end
+
+local function attempt(first, callback, ...)
+    local ok, failure = Components.tryCleanup(callback, ...)
+    if not ok and first == nil then return failure end
+    return first
+end
+
+local function enclosingContext(scope)
+    while scope do
+        local context = contexts[scope.key]
+        if context and context.active and context.scope == scope then return context end
+        scope = scope.parent
+    end
+    return nil
+end
+
+local function ownershipContext(scope)
+    local context = enclosingContext(scope)
+    if context then return context end
+    local lifetime = lifetimeContexts[scope]
+    if not lifetime then
+        lifetime = { ownedWidgets = {} }
+        lifetimeContexts[scope] = lifetime
+    end
+    return lifetime
+end
+
+function Tooltip.own(owner, root, parent)
+    if root == nil or type(owner) ~= "table" or type(owner.Destroy) ~= "function" then return end
+    if getmetatable(owner) ~= Tooltip and owner.root == nil then return end
+    local existing = ownerRecords[owner]
+    if existing then return existing end
+    local scope = Lifetime.scope(root)
+    local parentScope = scope.parent or (parent and Lifetime.scope(parent)) or scope
+    local context = ownershipContext(parentScope)
+    ownerSequence = ownerSequence + 1
+    local record = { widget = owner, context = context, order = ownerSequence }
+    context.ownedWidgets = context.ownedWidgets or {}
+    context.ownedWidgets[record] = true
+    ownerRecords[owner] = record
+    Lifetime.addOwner(root, record)
+    if not record.scope then
+        Tooltip.releaseOwner(owner)
+        return nil
+    end
+    return record
+end
+
+function Tooltip.releaseOwner(owner)
+    local record = ownerRecords[owner]
+    if not record then return end
+    ownerRecords[owner] = nil
+    Lifetime.removeOwner(record)
+    local context = record.context
+    if context then context.ownedWidgets[record] = nil end
+    record.widget, record.context = nil, nil
+end
+
+local function blockedByOwner(record, activeScopes, activeRecords)
+    local context = record.context
+    local host = context and context.ownerWindow
+    local hostRecord = host and ownerRecords[host]
+    if hostRecord and hostRecord ~= record and activeRecords[hostRecord] then return true end
+    local scope = record.scope and record.scope.parent
+    while scope do
+        if activeScopes[scope] then return true end
+        scope = scope.parent
+    end
+    return false
+end
+
+function Tooltip.destroyOwned(collection)
+    if collection == nil then return end
+    local pending = Lifetime.owners(collection)
+    local first
+    while #pending > 0 do
+        local activeScopes, activeRecords = {}, {}
+        for _, record in ipairs(pending) do
+            if record.widget and record.scope then
+                activeScopes[record.scope] = true
+                activeRecords[record] = true
+            end
+        end
+
+        local frontier = {}
+        for _, record in ipairs(pending) do
+            if record.widget and record.scope and not blockedByOwner(record, activeScopes, activeRecords) then
+                frontier[#frontier + 1] = record
+            end
+        end
+        table.sort(frontier, function(left, right) return left.order > right.order end)
+
+        for _, record in ipairs(frontier) do
+            local widget = record.widget
+            if widget then
+                Tooltip.releaseOwner(widget)
+                first = attempt(first, widget.Destroy, widget)
+            end
+        end
+
+        local remaining = {}
+        for _, record in ipairs(pending) do
+            if record.widget and record.scope then remaining[#remaining + 1] = record end
+        end
+        pending = remaining
+    end
+    if Lifetime.scope(collection).releasing then
+        for _, context in ipairs(Lifetime.contexts(collection)) do
+            first = attempt(first, destroyContext, context)
+        end
+    end
+    if first ~= nil then error(first, 0) end
+end
 
 local function sprite(parent, spriteID)
     local component = Components.new(ui.Sprite, parent)
@@ -28,8 +153,9 @@ local function normalize(value)
     return { text = tostring(value or "") }
 end
 
+local TAB_GAP = 2
 local function measure(text, options)
-    local font = config.Font.MUSEO_SANS_15PT_REGULAR
+    local font = config.Font.MUSEO_SANS_11PT_REGULAR_MULTILINE
     local maxWidth = options.maxWidth or DEFAULT_MAX_WIDTH
     local width = options.width
     if width == nil then
@@ -90,57 +216,66 @@ local function fitsParent(x, y, width, height, parentWidth, parentHeight, margin
 end
 
 function Tooltip.getContext(collection)
-    return contexts[collection]
+    return contextFor(collection)
 end
 
 function Tooltip.registerContext(collection, parent, position, parentContext)
+    local key = Lifetime.key(collection)
     local context = {
+        key = key,
+        scope = Lifetime.scope(collection),
         collection = collection,
         parent = parent,
         position = position,
         parentContext = parentContext,
         children = {},
         tooltips = {},
+        ownedWidgets = {},
         active = true,
     }
-    contexts[collection] = context
+    Lifetime.setContext(collection, context)
+    contexts[key] = context
     if parentContext then table.insert(parentContext.children, context) end
     return context
 end
 
-local function destroyContext(context)
-    if context == nil or not context.active then return end
-    context.active = false
-    contexts[context.collection] = nil
-    for index = #context.children, 1, -1 do
-        destroyContext(context.children[index])
-    end
-    for index = #context.tooltips, 1, -1 do
-        context.tooltips[index]:Destroy()
-    end
-    if context.ownedWidgets then
-        for widget in pairs(context.ownedWidgets) do
-            widget:Destroy()
+local function unlinkContext(context)
+    local parent = context.parentContext
+    context.parentContext = nil
+    if not parent then return end
+    for index = #parent.children, 1, -1 do
+        if parent.children[index] == context then
+            table.remove(parent.children, index)
+            break
         end
-        context.ownedWidgets = nil
-    end
-    context.children = {}
-    context.tooltips = {}
-    context.ownerWindow = nil
-    local parentContext = context.parentContext
-    if parentContext then
-        for index = #parentContext.children, 1, -1 do
-            if parentContext.children[index] == context then
-                table.remove(parentContext.children, index)
-                break
-            end
-        end
-        context.parentContext = nil
     end
 end
 
+destroyContext = function(context)
+    if context == nil or not context.active then return end
+    context.active = false
+    if contexts[context.key] == context then contexts[context.key] = nil end
+    unlinkContext(context)
+    local first = attempt(nil, Tooltip.destroyOwned, context.collection)
+    while #context.children > 0 do
+        first = attempt(first, destroyContext, context.children[#context.children])
+    end
+    while #context.tooltips > 0 do
+        local tooltip = context.tooltips[#context.tooltips]
+        table.remove(context.tooltips)
+        first = attempt(first, tooltip.Destroy, tooltip)
+    end
+    Lifetime.clearContext(context.scope, context)
+    context.ownedWidgets = {}
+    context.children = {}
+    context.tooltips = {}
+    context.ownerWindow = nil
+    context.key, context.scope, context.collection, context.parent, context.position = nil, nil, nil, nil, nil
+    if first ~= nil then error(first, 0) end
+end
+
 function Tooltip.unregisterContext(collection)
-    destroyContext(contexts[collection])
+    destroyContext(contextFor(collection))
 end
 
 local function moveContextTooltipsToFront(context)
@@ -157,7 +292,7 @@ local function moveContextTooltipsToFront(context)
 end
 
 function Tooltip.moveContextTooltipsToFront(collection)
-    moveContextTooltipsToFront(contexts[collection])
+    moveContextTooltipsToFront(contextFor(collection))
 end
 
 local function hideContextTooltips(context)
@@ -171,17 +306,18 @@ local function hideContextTooltips(context)
 end
 
 function Tooltip.hideContextTooltips(collection)
-    hideContextTooltips(contexts[collection])
+    hideContextTooltips(contextFor(collection))
 end
 
 function Tooltip.bind(owner, target, parent, value, field)
     field = field or "tooltip"
+    Tooltip.own(owner, owner.root or target, parent)
     owner._tooltipBindings = owner._tooltipBindings or {}
     local binding = {
         target = target,
         parent = parent,
-        targetInterfaceID = target.interfaceID,
-        parentInterfaceID = parent.interfaceID,
+        targetScope = Lifetime.scope(target),
+        parentScope = Lifetime.scope(parent),
         active = true,
     }
     owner._tooltipBindings[field] = binding
@@ -194,12 +330,7 @@ function Tooltip.set(owner, value, field)
     local bindings = owner and owner._tooltipBindings
     local binding = bindings and bindings[field]
     if binding == nil or not binding.active then return false end
-    if
-        ui.Interfaces:GetInterface(binding.targetInterfaceID) == nil
-        or ui.Interfaces:GetInterface(binding.parentInterfaceID) == nil
-    then
-        return false
-    end
+    if not Lifetime.available(binding.targetScope) or not Lifetime.available(binding.parentScope) then return false end
 
     local attachment = owner[field]
     if attachment ~= nil and value ~= nil and type(value) ~= "table" then
@@ -278,8 +409,9 @@ local function buildParts(self)
     parts.label:SetPos(PADDING_X, PADDING_Y)
     parts.label:SetSize(-PADDING_X * 2, -PADDING_Y * 2, 1.0, 1.0)
     parts.label.content = tostring(self.options.text or "")
-    parts.label.font = id.Font.MUSEO_SANS_15PT_REGULAR
+    parts.label.font = id.Font.MUSEO_SANS_11PT_REGULAR_MULTILINE
     parts.label.rgba = TEXT_COLOUR
+    if self.options._nisTab then parts.label.isShadowed = true end
     parts.label.maxLines = 0
     parts.label.clickthrough = true
     self._parts = parts
@@ -293,9 +425,9 @@ end
 
 local function release(self)
     if self._parts == nil then return end
-    WorldMap.untrack(self._parts.root)
-    if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self._parts.root:Destroy() end
+    local parts = self._parts
     self._parts = nil
+    Components.destroy(parts.root, self.interfaceID)
 end
 
 local PARTS = {
@@ -314,7 +446,7 @@ local PARTS = {
 
 function Tooltip:__index(key)
     if not PARTS[key] then return Tooltip[key] end
-    if self._parts == nil and self.target ~= nil and ui.Interfaces:GetInterface(self.interfaceID) ~= nil then
+    if self._parts == nil and self.target ~= nil and Lifetime.available(self.targetScope) then
         build(self)
     end
     if self._parts == nil then return nil end
@@ -322,43 +454,22 @@ function Tooltip:__index(key)
     return self._parts[key]
 end
 
-local function buildTooltip(target, parent, value, hoverHandlers)
-    if value == nil then return nil end
-    local options = normalize(value)
-    local width, height = measure(tostring(options.text or ""), options)
-
-    local self = setmetatable({}, Tooltip)
-    self.target = target
-    self.targetInterfaceID = target.interfaceID
-    self.targetClickthrough = target.clickthrough
-    self.options = options
-    self.followCursor = hoverHandlers and hoverHandlers.followCursor == true
-    self.width = width
-    self.height = height
-    self.context = options.parent == nil and contexts[parent] or nil
-    self.parent = options.parent or (self.context and self.context.parent) or parent
-    self.interfaceID = self.parent.interfaceID
-
-    self._categoryPolicy = Components.checkContentParent(self.parent, {
-        _categoryPolicy = Components.policyOf(target, options, parent),
-    })
-    -- callers with their own leave handling reuse one tooltip across hovers so only the rest release on hide
-    self.keepBuilt = hoverHandlers ~= nil and hoverHandlers.onMouseLeave ~= nil
-
+local function installHooks(self, target, options, hoverHandlers)
     target.clickthrough = false
-
-    target:Subscribe(ui.Hook.ONMOUSEOVER, HOOK_ID, function(_, x, y)
+    Components.subscribe(target, ui.Hook.ONMOUSEOVER, HOOK_ID, function(_, x, y)
         if self.followCursor then
             self.cursorX, self.cursorY = x, y
         end
         if hoverHandlers and hoverHandlers.onMouseOver then
             hoverHandlers.onMouseOver(self)
-        else
+        elseif
+            not options._nisTab or (not target.hidden and target.enabled ~= false and not WorldMap.isSuspended())
+        then
             self:Show()
         end
         return true
     end)
-    target:Subscribe(ui.Hook.ONMOUSELEAVE, HOOK_ID, function()
+    Components.subscribe(target, ui.Hook.ONMOUSELEAVE, HOOK_ID, function()
         if hoverHandlers and hoverHandlers.onMouseLeave then
             hoverHandlers.onMouseLeave(self)
         else
@@ -368,10 +479,10 @@ local function buildTooltip(target, parent, value, hoverHandlers)
     end)
 
     if self.followCursor then
-        target:Subscribe(ui.Hook.ONMOUSEREPEAT, HOOK_ID, function(_, x, y)
+        Components.subscribe(target, ui.Hook.ONMOUSEREPEAT, HOOK_ID, function(_, x, y)
             if
                 self._parts ~= nil
-                and ui.Interfaces:GetInterface(self.interfaceID) ~= nil
+                and Lifetime.available(Lifetime.scope(self._parts.root))
                 and self._parts.root.hidden ~= true
             then
                 self.cursorX, self.cursorY = x, y
@@ -380,16 +491,46 @@ local function buildTooltip(target, parent, value, hoverHandlers)
             return true
         end)
     end
+end
 
+local function buildTooltip(target, parent, value, hoverHandlers)
+    if value == nil then return nil end
+    local options = normalize(value)
+    local width, height = measure(tostring(options.text or ""), options)
+
+    local self = setmetatable({}, Tooltip)
+    self.target = target
+    self.targetClickthrough = target.clickthrough
+    self.options = options
+    self.followCursor = hoverHandlers and hoverHandlers.followCursor == true
+    self.width = width
+    self.height = height
+    self.context = options.parent == nil and contextFor(parent) or nil
+    self.parent = options.parent or (self.context and self.context.parent) or parent
+    self.interfaceID = self.parent.interfaceID
+    self.targetScope = Lifetime.scope(target)
+    self.parentScope = Lifetime.scope(self.parent)
+
+    self._categoryPolicy = Components.checkContentParent(self.parent, {
+        _categoryPolicy = Components.policyOf(target, options, parent),
+    })
+    -- callers with their own leave handling reuse one tooltip across hovers so only the rest release on hide
+    self.keepBuilt = hoverHandlers ~= nil and hoverHandlers.onMouseLeave ~= nil
+
+    Tooltip.own(self, target, parent)
     if self.context then table.insert(self.context.tooltips, self) end
-
+    local ok, failure = pcall(installHooks, self, target, options, hoverHandlers)
+    if not ok then
+        pcall(self.Destroy, self)
+        error(failure, 0)
+    end
     return self
 end
 
 function Tooltip.attach(target, parent, value, hoverHandlers)
     if value == nil then return nil end
     local options = normalize(value)
-    local context = options.parent == nil and contexts[parent] or nil
+    local context = options.parent == nil and contextFor(parent) or nil
     local attachmentParent = options.parent or (context and context.parent) or parent
     return Components.withBatch(
         attachmentParent,
@@ -415,12 +556,15 @@ local function placementAnchor(self)
     return targetX, targetY, targetWidth, targetHeight, OFFSET
 end
 
+local function tabPosition(x, y, width, height, tipWidth, tipHeight, margin)
+    x = x + math.floor((width - tipWidth) / 2)
+    local above = y - tipHeight - TAB_GAP
+    if above >= margin then return x, above end
+    return x, y + height + TAB_GAP
+end
+
 function Tooltip:Show()
-    if
-        self.target == nil
-        or ui.Interfaces:GetInterface(self.interfaceID) == nil
-        or ui.Interfaces:GetInterface(self.targetInterfaceID) == nil
-    then
+    if self.target == nil or not Lifetime.available(self.targetScope) or not Lifetime.available(self.parentScope) then
         return
     end
     if self._parts == nil then build(self) end
@@ -429,16 +573,19 @@ function Tooltip:Show()
     local parentHeight = self.parent and (self.parent.height or 0) or 0
     local margin = self.options.boundsMargin or OFFSET
     local x, y
-    for _, placement in ipairs(placementOrder(self.options.placement, self.options.placementFallback)) do
-        local candidateX, candidateY =
-            placedPosition(placement, targetX, targetY, targetWidth, targetHeight, self.width, self.height, offset)
-        x, y = candidateX, candidateY
-        if
-            parentWidth <= 0
-            or parentHeight <= 0
-            or fitsParent(x, y, self.width, self.height, parentWidth, parentHeight, margin)
-        then
-            break
+    if self.options._nisTab then
+        x, y = tabPosition(targetX, targetY, targetWidth, targetHeight, self.width, self.height, margin)
+    else
+        for _, placement in ipairs(placementOrder(self.options.placement, self.options.placementFallback)) do
+            x, y =
+                placedPosition(placement, targetX, targetY, targetWidth, targetHeight, self.width, self.height, offset)
+            if
+                parentWidth <= 0
+                or parentHeight <= 0
+                or fitsParent(x, y, self.width, self.height, parentWidth, parentHeight, margin)
+            then
+                break
+            end
         end
     end
     x = self.options.x or x
@@ -454,8 +601,13 @@ function Tooltip:Show()
     self._parts.root:MoveToFront()
 end
 
+function Tooltip:_RefreshIfVisible()
+    local parts = self._parts
+    if parts and Lifetime.available(Lifetime.scope(parts.root)) and not parts.root.hidden then self:Show() end
+end
+
 function Tooltip:SetText(text)
-    if self.target == nil or ui.Interfaces:GetInterface(self.interfaceID) == nil then
+    if self.target == nil or not Lifetime.available(self.targetScope) or not Lifetime.available(self.parentScope) then
         return false
     end
 
@@ -474,21 +626,24 @@ function Tooltip:Hide()
     self.cursorX, self.cursorY = nil, nil
     if not self.keepBuilt then
         release(self)
-    elseif self._parts ~= nil and ui.Interfaces:GetInterface(self.interfaceID) ~= nil then
+    elseif self._parts ~= nil and Lifetime.available(Lifetime.scope(self._parts.root)) then
         Components.setHidden(self._parts.root, true)
     end
 end
 
 function Tooltip:Destroy()
-    if self.target ~= nil and ui.Interfaces:GetInterface(self.targetInterfaceID) ~= nil then
-        self.target:Unsubscribe(ui.Hook.ONMOUSEOVER, HOOK_ID)
-        self.target:Unsubscribe(ui.Hook.ONMOUSELEAVE, HOOK_ID)
-        if self.followCursor then self.target:Unsubscribe(ui.Hook.ONMOUSEREPEAT, HOOK_ID) end
-        self.target.clickthrough = self.targetClickthrough
+    Tooltip.releaseOwner(self)
+    local target = self.target
+    if target then
+        Components.unsubscribe(target, ui.Hook.ONMOUSEOVER, HOOK_ID)
+        Components.unsubscribe(target, ui.Hook.ONMOUSELEAVE, HOOK_ID)
+        if self.followCursor then Components.unsubscribe(target, ui.Hook.ONMOUSEREPEAT, HOOK_ID) end
+        local available = Lifetime.available(self.targetScope)
+        if available then available.clickthrough = self.targetClickthrough end
     end
-    self.target = nil
+    self.target, self.targetScope = nil, nil
     release(self)
-    self.parent = nil
+    self.parent, self.parentScope = nil, nil
     if self.context then
         local attachments = self.context.tooltips
         for index = #attachments, 1, -1 do
@@ -500,5 +655,7 @@ function Tooltip:Destroy()
         self.context = nil
     end
 end
+
+Components.setLifetimeCleanup(Tooltip.destroyOwned)
 
 return Tooltip

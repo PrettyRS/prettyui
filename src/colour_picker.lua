@@ -6,6 +6,7 @@ local SimpleButton = require("src/simple_button")
 local Sprites = require("src/core/sprites")
 local Tooltip = require("src/tooltip")
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 
 local ColourPicker = {}
 ColourPicker.__index = ColourPicker
@@ -42,6 +43,10 @@ local BLACK = 0x000000FF
 local FRAME_COLOUR = 0x716B61FF
 local CHECKER_LIGHT = 0xA8A8A8FF
 local CHECKER_DARK = 0x606060FF
+
+local function nativeAvailable(component)
+    return component ~= nil and Lifetime.available(Lifetime.scope(component)) ~= nil
+end
 
 local HUE_COLOURS = {
     0xFF0000FF,
@@ -135,7 +140,7 @@ function ColourPicker.getSize(options)
     return options.width or size, options.height or size
 end
 
-function ColourPicker.new(parent, options)
+local function buildColourPicker(parent, options)
     options = options or {}
     local self = setmetatable({}, ColourPicker)
     self.parent = parent
@@ -152,6 +157,7 @@ function ColourPicker.new(parent, options)
             self.windowParent = self.windowParent.parent
         end
     end
+    self.windowParentScope = Lifetime.scope(self.windowParent)
 
     local buttonOptions = copyOptions(options)
     local width, height = ColourPicker.getSize(options)
@@ -163,8 +169,9 @@ function ColourPicker.new(parent, options)
         self:Open()
     end, buttonOptions)
     self.root = self.button.root
+    Tooltip.own(self, self.root, parent)
 
-    if self.button.content then self.button.content:Destroy() end
+    if self.button.content then Components.destroy(self.button.content, self.button.interfaceID) end
     local swatchSize = clamp(math.floor(math.min(width, height) * SWATCH_PROPORTION), 2, math.min(width, height) - 6)
     local swatchX = math.floor((width - swatchSize) / 2)
     local swatchY = math.floor((height - swatchSize) / 2)
@@ -173,6 +180,10 @@ function ColourPicker.new(parent, options)
     self.button.content = self.swatch
     self:SetDisabled(self.disabled)
     return self
+end
+
+function ColourPicker.new(parent, options)
+    return Components.withBatch(parent, function() return buildColourPicker(parent, options) end)
 end
 
 function ColourPicker:_PickerWindowBounds()
@@ -388,17 +399,17 @@ function ColourPicker:_AddValueCaption(picker, y)
     root.text.alignHorizontal = ui.AlignMode.TOPLEFT
     root.text.alignVertical = ui.AlignMode.CENTRE
     self.valueUnderline = rectangle(picker.content, x, y, 0, 1, VALUE_TEXT_COLOUR)
-    root:Subscribe(ui.Hook.ONMOUSEOVER, function()
+    Components.subscribe(root, ui.Hook.ONMOUSEOVER, "prettyui_control", function()
         self.valueHovered = true
         self:_UpdateValueAppearance()
         return true
     end)
-    root:Subscribe(ui.Hook.ONMOUSELEAVE, function()
+    Components.subscribe(root, ui.Hook.ONMOUSELEAVE, "prettyui_control", function()
         self.valueHovered = false
         self:_UpdateValueAppearance()
         return true
     end)
-    root:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(root, ui.Hook.ONCLICK, "prettyui_control", function()
         self:_BeginValueEdit()
         return true
     end)
@@ -411,6 +422,10 @@ function ColourPicker:_PickerContentPosition()
 end
 
 function ColourPicker:_PickerLocalMousePosition(layer, x, y)
+    if not nativeAvailable(layer) or not self.pickerWindow or not nativeAvailable(self.pickerWindow.root) then
+        return nil, nil
+    end
+    if (x == nil or y == nil) and not nativeAvailable(self.pickerWindow.content) then return nil, nil end
     local mouse = InterfaceMouse.GetPosition(layer, x, y)
     if mouse == nil then return nil, nil end
     if layer ~= nil and x ~= nil and y ~= nil then return mouse.x, mouse.y end
@@ -448,10 +463,11 @@ function ColourPicker:_UpdateAlphaFromMouse(layer, x, y)
 end
 
 function ColourPicker:_BeginPickerDrag(kind, layer, x, y)
+    layer = layer or (kind == "hue" and self.hueHit) or (kind == "alpha" and self.alphaHit) or self.fieldHit
+    if not nativeAvailable(layer) then return false end
     self:_FinishValueEdit()
     self.dragTarget = kind
     self.dragCaptureExpanded = false
-    layer = layer or (kind == "hue" and self.hueHit) or (kind == "alpha" and self.alphaHit) or self.fieldHit
     InterfaceMouse.BeginCapture(layer)
     if kind == "hue" then
         self:_UpdateHueFromMouse(layer, x, y)
@@ -465,6 +481,12 @@ end
 
 function ColourPicker:_UpdatePickerDrag(kind, layer, x, y, expandCapture)
     if self.dragTarget ~= kind then return false end
+    if not nativeAvailable(layer) then
+        InterfaceMouse.EndCapture(layer)
+        self.dragTarget = nil
+        self.dragCaptureExpanded = false
+        return false
+    end
     if kind == "hue" then
         self:_UpdateHueFromMouse(layer, x, y)
     elseif kind == "alpha" then
@@ -488,11 +510,15 @@ function ColourPicker:_StopPickerDrag(kind, layer, x, y)
     end
     self.dragCaptureExpanded = false
     InterfaceMouse.EndCapture(layer)
-    self.fieldHit:SetPos(FIELD_X, FIELD_Y)
-    self.fieldHit:SetSize(FIELD_SIZE, FIELD_SIZE)
-    self.hueHit:SetPos(HUE_X, HUE_Y)
-    self.hueHit:SetSize(HUE_WIDTH, FIELD_SIZE)
-    if self.alphaHit then
+    if nativeAvailable(self.fieldHit) then
+        self.fieldHit:SetPos(FIELD_X, FIELD_Y)
+        self.fieldHit:SetSize(FIELD_SIZE, FIELD_SIZE)
+    end
+    if nativeAvailable(self.hueHit) then
+        self.hueHit:SetPos(HUE_X, HUE_Y)
+        self.hueHit:SetSize(HUE_WIDTH, FIELD_SIZE)
+    end
+    if nativeAvailable(self.alphaHit) then
         self.alphaHit:SetPos(ALPHA_X, ALPHA_Y)
         self.alphaHit:SetSize(ALPHA_WIDTH, ALPHA_HEIGHT)
     end
@@ -500,32 +526,42 @@ function ColourPicker:_StopPickerDrag(kind, layer, x, y)
 end
 
 function ColourPicker:_BindPickerDrag(layer, kind)
-    layer:Subscribe(
+    Components.subscribe(
+        layer,
         ui.Hook.ONCLICK,
+        "prettyui_control",
         function(component, x, y)
             return self:_BeginPickerDrag(kind, component, x, y)
         end
     )
-    layer:Subscribe(
+    Components.subscribe(
+        layer,
         ui.Hook.ONHOLD,
+        "prettyui_control",
         function(component, x, y)
             return self:_UpdatePickerDrag(kind, component, x, y)
         end
     )
-    layer:Subscribe(
+    Components.subscribe(
+        layer,
         ui.Hook.ONDRAG,
+        "prettyui_control",
         function(component, x, y)
             return self:_UpdatePickerDrag(kind, component, x, y)
         end
     )
-    layer:Subscribe(
+    Components.subscribe(
+        layer,
         ui.Hook.ONRELEASE,
+        "prettyui_control",
         function(component, x, y)
             return self:_StopPickerDrag(kind, component, x, y)
         end
     )
-    layer:Subscribe(
+    Components.subscribe(
+        layer,
         ui.Hook.ONDRAGCOMPLETE,
+        "prettyui_control",
         function(component, _, x, y)
             return self:_StopPickerDrag(kind, component, x, y)
         end
@@ -533,6 +569,9 @@ function ColourPicker:_BindPickerDrag(layer, kind)
 end
 
 function ColourPicker:_ClearPickerReferences()
+    InterfaceMouse.EndCapture(self.fieldHit)
+    InterfaceMouse.EndCapture(self.hueHit)
+    InterfaceMouse.EndCapture(self.alphaHit)
     self.dragTarget = nil
     self.dragCaptureExpanded = false
     self.pickerWindow = nil
@@ -559,13 +598,7 @@ function ColourPicker:_ClearPickerReferences()
     self.valueStartColour = nil
 end
 
-function ColourPicker:Open()
-    if self.disabled then return false end
-    if self.pickerWindow and self.pickerWindow.root then
-        self.pickerWindow:Show()
-        return true
-    end
-
+function ColourPicker:_BuildPickerWindow()
     local Window = require("src/window")
     local pickerX, pickerY, pickerWidth, pickerHeight = self:_PickerWindowBounds()
     local pickerYOffset = self:_PickerYOffset()
@@ -656,6 +689,37 @@ function ColourPicker:Open()
     return true
 end
 
+function ColourPicker:Open()
+    if self.disabled then return false end
+    if not nativeAvailable(self.root) then
+        self:Destroy()
+        return false
+    end
+    if Lifetime.available(self.windowParentScope) == nil then
+        if self.pickerWindow then
+            local picker = self.pickerWindow
+            self:_ClearPickerReferences()
+            picker:Destroy()
+        end
+        return false
+    end
+    if self.pickerWindow then
+        local picker = self.pickerWindow
+        if nativeAvailable(picker.root) then
+            picker:Show()
+            return true
+        end
+        self:_ClearPickerReferences()
+        picker:Destroy()
+    end
+    local ok, result = pcall(Components.withBatch, self.windowParent, function() return self:_BuildPickerWindow() end)
+    if not ok then
+        self:_ClearPickerReferences()
+        error(result, 0)
+    end
+    return result
+end
+
 function ColourPicker:_AddPreview(picker, y)
     self.previewButton = picker:AddSimpleButton(Sprites.CLOSE, nil, {
         absolute = true,
@@ -664,7 +728,9 @@ function ColourPicker:_AddPreview(picker, y)
         width = PREVIEW_BUTTON_SIZE,
         height = PREVIEW_BUTTON_SIZE,
     })
-    if self.previewButton.content then self.previewButton.content:Destroy() end
+    if self.previewButton.content then
+        Components.destroy(self.previewButton.content, self.previewButton.interfaceID)
+    end
     local previewInset = math.floor((PREVIEW_BUTTON_SIZE - PREVIEW_SWATCH_SIZE) / 2)
     self.preview = rectangle(
         self.previewButton.root,
@@ -676,10 +742,10 @@ function ColourPicker:_AddPreview(picker, y)
     )
     self.previewButton.content = self.preview
     self.previewButton:SetHoverCursor(nil)
-    self.previewButton.root:Unsubscribe(ui.Hook.ONMOUSEOVER)
-    self.previewButton.root:Unsubscribe(ui.Hook.ONMOUSELEAVE)
-    self.previewButton.root:Unsubscribe(ui.Hook.ONCLICK)
-    self.previewButton.root:Unsubscribe(ui.Hook.ONRELEASE)
+    Components.unsubscribe(self.previewButton.root, ui.Hook.ONMOUSEOVER, "prettyui_control")
+    Components.unsubscribe(self.previewButton.root, ui.Hook.ONMOUSELEAVE, "prettyui_control")
+    Components.unsubscribe(self.previewButton.root, ui.Hook.ONCLICK, "prettyui_control")
+    Components.unsubscribe(self.previewButton.root, ui.Hook.ONRELEASE, "prettyui_control")
     self.previewButton.root.clickthrough = true
 end
 
@@ -712,11 +778,11 @@ function ColourPicker:SetValue(colour, notify)
     local changed = colour ~= self.colour
     self.colour = colour
     self.value = colour
-    if self.swatch then
+    if nativeAvailable(self.swatch) then
         self.swatch.rgba = colour
         self.swatch:MoveToFront()
     end
-    if self.pickerWindow and self.pickerWindow.root then
+    if self.pickerWindow and nativeAvailable(self.pickerWindow.root) then
         self:_FinishValueEdit()
         self:_SetPendingColour(colour)
     end
@@ -729,26 +795,42 @@ ColourPicker.SetColour = ColourPicker.SetValue
 
 function ColourPicker:SetDisabled(disabled)
     self.disabled = disabled == true
-    self.button:SetDisabled(self.disabled)
+    if self.button and nativeAvailable(self.root) then self.button:SetDisabled(self.disabled) end
 end
 
 function ColourPicker:Close()
-    if self.pickerWindow then self.pickerWindow:Close() end
+    if not self.pickerWindow then return end
+    local picker = self.pickerWindow
+    if nativeAvailable(picker.root) then
+        picker:Close()
+    else
+        self:_ClearPickerReferences()
+        picker:Destroy()
+    end
 end
 
 function ColourPicker:Destroy()
-    if self.pickerWindow then
-        self.pickerWindow:Destroy()
-        self:_ClearPickerReferences()
+    Tooltip.releaseOwner(self)
+    local picker = self.pickerWindow
+    local button = self.button
+    self:_ClearPickerReferences()
+    self.button = nil
+    local firstError
+    if picker then
+        local ok, err = pcall(picker.Destroy, picker)
+        if not ok then firstError = err end
     end
-    if self.button then
-        self.button:Destroy()
-        self.button = nil
+    if button then
+        local ok, err = pcall(button.Destroy, button)
+        if not ok and firstError == nil then firstError = err end
     end
     self.root = nil
     self.parent = nil
     self.windowParent = nil
+    self.windowParentScope = nil
+    self.options = nil
     self.onChange = nil
+    if firstError ~= nil then error(firstError, 0) end
 end
 
 return ColourPicker

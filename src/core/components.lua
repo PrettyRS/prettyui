@@ -1,5 +1,15 @@
 local WorldMap = require("src/core/world_map")
+local Lifetime = require("src/core/component_lifetime")
 local Components = {}
+
+Components.subscribe = Lifetime.subscribe
+Components.unsubscribe = Lifetime.unsubscribe
+Components.setLifetimeCleanup = Lifetime.setCleanup
+Components.tryCleanup = Lifetime.tryCleanup
+
+function Components.destroy(component, interfaceID)
+    return Lifetime.destroy(component, interfaceID, WorldMap.untrack)
+end
 
 -- Different Lua handles can refer to the same native component.
 function Components.sameComponent(first, second)
@@ -35,7 +45,6 @@ local LEGACY_NOTICE =
 local states = setmetatable({}, { __mode = "k" })
 local policies = setmetatable({}, { __mode = "k" })
 local knownHosts = setmetatable({}, { __mode = "k" })
-local owned = setmetatable({}, { __mode = "k" })
 local warned = false
 
 local function visitKey(component)
@@ -130,7 +139,6 @@ local function stateFor(staticParent)
         -- component handle merely to discover its interface namespace.
         state = {
             cursor = 0,
-            owned = {},
             occupied = nil,
             reserved = {},
             interfaceID = staticParent.interfaceID,
@@ -272,6 +280,11 @@ local function inheritedPreflight(parent, staticParent, state)
     end
     local limit = categoryID == 0 and 4095 or 234
     if start > limit then error(INHERITED_EXHAUSTED, 3) end
+    -- An empty final slot proves native ID generation can stay in bounds.
+    -- Only reservations require finding the exact first free ID ourselves.
+    if next(state.reserved) == nil and not nativeOccupant(staticParent, state, parent, categoryID, limit) then
+        return
+    end
     for dynamicID = start, limit do
         if not nativeOccupant(staticParent, state, parent, categoryID, dynamicID) then
             if reservedAt(state, categoryID, dynamicID) then
@@ -283,10 +296,11 @@ local function inheritedPreflight(parent, staticParent, state)
     error(INHERITED_EXHAUSTED, 3)
 end
 
-local function register(component, staticParent, state, policy)
+local function register(component, parent, staticParent, state, policy)
+    local scope = Lifetime.register(component, WorldMap.untrack, parent)
     Components.setPolicy(component, policy)
     knownHosts[component] = staticParent
-    local slot = slotOf(component.categoryID, component.dynamicID)
+    local slot = slotOf(scope.categoryID, scope.dynamicID)
     if slot and state.occupied then state.occupied[slot] = true end
     if state.batch then
         local created = state.batch
@@ -298,15 +312,14 @@ local function register(component, staticParent, state, policy)
         -- Passing it directly to C pcall leaves no caller environment.
         pcall(function() log(LEGACY_NOTICE) end)
     end
-    local ancestor, nested = component.parent, false
+    local ancestor, nested = scope.parent, false
     while ancestor do
-        if owned[ancestor] then
+        if ancestor.owned then
             nested = true
             break
         end
         ancestor = ancestor.parent
     end
-    owned[component] = true
     if not nested then WorldMap.track(component) end
     return component
 end
@@ -342,8 +355,7 @@ function Components.withBatch(parent, callback)
         state.occupied = nil
         for index = #created, 1, -1 do
             local component = created[index]
-            WorldMap.untrack(component)
-            if component.Destroy then pcall(component.Destroy, component) end
+            pcall(Components.destroy, component, state.interfaceID)
         end
         error(result, 0)
     end
@@ -366,7 +378,7 @@ function Components.newContent(parent, options)
     local staticParent = staticParentOf(parent)
     local state = stateFor(staticParent)
     inheritedPreflight(parent, staticParent, state)
-    return register(ui.Layer.new(parent), staticParent, state, policy)
+    return register(ui.Layer.new(parent), parent, staticParent, state, policy)
 end
 
 local function claimAutoSlot(nativeType, parent, staticParent, state, policy, occupied, slot)
@@ -376,8 +388,7 @@ local function claimAutoSlot(nativeType, parent, staticParent, state, policy, oc
         return nil
     end
     local component = nativeType.new(parent, categoryID, dynamicID)
-    if not occupied then state.owned[slot] = component end
-    register(component, staticParent, state, policy)
+    register(component, parent, staticParent, state, policy)
     state.cursor = (slot + 1) % CAPACITY
     if state.cursor == 0 then state.occupied = nil end
     return component
@@ -392,7 +403,7 @@ function Components.new(nativeType, parent, options)
     -- opted-in auto root. Save its policy for managed descendants.
     if parent == staticParent or parent.categoryID == -1 or policy == "legacy" then
         inheritedPreflight(parent, staticParent, state)
-        return register(nativeType.new(parent), staticParent, state, policy)
+        return register(nativeType.new(parent), parent, staticParent, state, policy)
     end
 
     local occupied = state.occupied
@@ -404,13 +415,8 @@ function Components.new(nativeType, parent, options)
     for attempt = 1, cached and 2 or 1 do
         for offset = 0, CAPACITY - 1 do
             local slot = (state.cursor + offset) % CAPACITY
-            local slotOwner = state.owned[slot]
-            if slotOwner ~= nil and slotOwner.destroyed then
-                state.owned[slot] = nil
-                slotOwner = nil
-            end
             local component
-            if not (occupied and occupied[slot]) and slotOwner == nil then
+            if not (occupied and occupied[slot]) then
                 component = claimAutoSlot(nativeType, parent, staticParent, state, policy, occupied, slot)
             end
             if component then return component end

@@ -34,6 +34,7 @@ function Divider.new(parent, options)
 
     self.interfaceID = parent.interfaceID
     self.root = Components.new(ui.Sprite, parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(width, HEIGHT, widthAnchor, 0)
     self.root.spriteID = Sprites.DIVIDER
@@ -50,9 +51,10 @@ function Divider:SetTooltip(value)
 end
 
 function Divider:Destroy()
+    Tooltip.releaseOwner(self)
     Tooltip.unbind(self)
     if self.root then
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
     end
 end

@@ -1,9 +1,9 @@
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local Data = require("src/core/chart_data")
 local Tooltip = require("src/tooltip")
 local Wheel = require("src/core/wheel")
 local clamp = require("src/core/math").clamp
-local WorldMap = require("src/core/world_map")
 
 local Renderer = {}
 local DEFAULT_WIDTH, DEFAULT_HEIGHT = 480, 260
@@ -12,6 +12,10 @@ local BAR_RGBA = 0xC49946FF
 local instances = {}
 local nextID = 0
 local HOVER_HOOK = "prettyui_chart_hover"
+
+local function nativeAvailable(component)
+    return component ~= nil and Lifetime.available(Lifetime.scope(component)) ~= nil
+end
 
 local function dimension(value, fallback)
     if value == nil then return fallback end
@@ -76,24 +80,10 @@ function Renderer.getSize(options)
     return dimension(options.width, DEFAULT_WIDTH), dimension(options.height, DEFAULT_HEIGHT)
 end
 
-function Renderer.init(self, parent, options)
-    local width, height = Renderer.getSize(options)
-    assert(options.label == nil or type(options.label) == "string", "chart label must be a string")
-    Data.colour(options.rgba)
-    for _, key in ipairs({ "x", "y", "xAnchor", "yAnchor", "widthAnchor", "heightAnchor" }) do
-        assert(options[key] == nil or Data.finite(options[key]), "chart positions and anchors must be finite numbers")
-    end
-    assert(
-        options._onScrollWheel == nil or type(options._onScrollWheel) == "function",
-        "chart scroll handler must be a function"
-    )
-    self.label = options.label or ""
-    self.barRGBA = options.rgba
-    self.widthAnchor, self.heightAnchor = options.widthAnchor or 0, options.heightAnchor or 0
-    self.bars, self.edges = {}, {}
-    self.dirty = true
+local function build(self, parent, options, width, height)
     self.root = Components.new(ui.Layer, parent, options)
     self.interfaceID = self.root.interfaceID
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(width, height, self.widthAnchor, self.heightAnchor)
     Components.setHidden(self.root, options.visible == false)
@@ -144,14 +134,14 @@ function Renderer.init(self, parent, options)
         parentContext
     )
     local function hover(_, x, y)
-        if self.root == nil then return true end
+        if not nativeAvailable(self.root) or not nativeAvailable(self.plot) then return true end
         self.hoverX, self.hoverY = x, y
         self:_RenderHover()
         return true
     end
-    self.plot:Subscribe(ui.Hook.ONMOUSEOVER, HOVER_HOOK, hover)
-    self.plot:Subscribe(ui.Hook.ONMOUSEREPEAT, HOVER_HOOK, hover)
-    self.plot:Subscribe(ui.Hook.ONMOUSELEAVE, HOVER_HOOK, function()
+    Components.subscribe(self.plot, ui.Hook.ONMOUSEOVER, HOVER_HOOK, hover)
+    Components.subscribe(self.plot, ui.Hook.ONMOUSEREPEAT, HOVER_HOOK, hover)
+    Components.subscribe(self.plot, ui.Hook.ONMOUSELEAVE, HOVER_HOOK, function()
         self:_ClearHover()
         return true
     end)
@@ -164,14 +154,35 @@ function Renderer.init(self, parent, options)
         if self.root ~= nil then self:_Render() end
     end)
     self:_Render()
+end
+
+function Renderer.init(self, parent, options)
+    local width, height = Renderer.getSize(options)
+    assert(options.label == nil or type(options.label) == "string", "chart label must be a string")
+    Data.colour(options.rgba)
+    for _, key in ipairs({ "x", "y", "xAnchor", "yAnchor", "widthAnchor", "heightAnchor" }) do
+        assert(options[key] == nil or Data.finite(options[key]), "chart positions and anchors must be finite numbers")
+    end
+    assert(
+        options._onScrollWheel == nil or type(options._onScrollWheel) == "function",
+        "chart scroll handler must be a function"
+    )
+    self.label = options.label or ""
+    self.barRGBA = options.rgba
+    self.widthAnchor, self.heightAnchor = options.widthAnchor or 0, options.heightAnchor or 0
+    self.bars, self.edges = {}, {}
+    self.dirty = true
+    local ok, err = pcall(build, self, parent, options, width, height)
+    if not ok then
+        pcall(self.Destroy, self)
+        error(err, 0)
+    end
     return self
 end
 
 function Renderer:_ClearHover()
     self.hoverX, self.hoverY = nil, nil
-    if self.highlight and ui.Interfaces:GetInterface(self.interfaceID) ~= nil then
-        Components.setHidden(self.highlight, true)
-    end
+    if nativeAvailable(self.highlight) then Components.setHidden(self.highlight, true) end
     if self.tooltip then self.tooltip:Hide() end
 end
 
@@ -214,7 +225,10 @@ function Renderer:_Layout(width, height)
 end
 
 function Renderer:_RenderHover()
-    if self.root == nil then return end
+    if not nativeAvailable(self.root) or not nativeAvailable(self.plot) or not nativeAvailable(self.highlight) then
+        self:_ClearHover()
+        return
+    end
     local x, y = self.hoverX, self.hoverY
     local pw, ph = self.plotWidth or 0, self.plotHeight or 0
     if self.root.hidden or self.root.visibleGlobal == false or x == nil or pw <= 0 or ph <= 0 then
@@ -377,6 +391,10 @@ local function renderBars(self, rows, histogram, horizontal, zero, scale, low, s
 end
 
 function Renderer:_Render()
+    if not nativeAvailable(self.root) or not nativeAvailable(self.plot) then
+        self:_ClearHover()
+        return
+    end
     if self.root.hidden or self.root.visibleGlobal == false then
         self:_ClearHover()
         return
@@ -409,7 +427,7 @@ function Renderer:_DataChanged()
 end
 
 function Renderer:SetVisible(visible)
-    if self.root == nil then return false end
+    if not nativeAvailable(self.root) then return false end
     Components.setHidden(self.root, visible ~= true)
     self:_ClearHover()
     self.dirty = true
@@ -419,7 +437,7 @@ end
 
 -- Dimensions remain offsets against the constructor's size anchors.
 function Renderer:SetSize(width, height)
-    if self.root == nil then return false end
+    if not nativeAvailable(self.root) then return false end
     width, height = Renderer.getSize({ width = width, height = height })
     self.root:SetSize(width, height, self.widthAnchor, self.heightAnchor)
     self:_ClearHover()
@@ -429,24 +447,33 @@ function Renderer:SetSize(width, height)
 end
 
 function Renderer:Destroy()
-    if self.root == nil then return end
-    Event.Logic.Unsubscribe(self.eventID)
-    self:_ClearHover()
-    Tooltip.unregisterContext(self.root)
-    local loaded = ui.Interfaces:GetInterface(self.interfaceID) ~= nil
-    if self.plot and loaded then
-        self.plot:Unsubscribe(ui.Hook.ONMOUSEOVER, HOVER_HOOK)
-        self.plot:Unsubscribe(ui.Hook.ONMOUSEREPEAT, HOVER_HOOK)
-        self.plot:Unsubscribe(ui.Hook.ONMOUSELEAVE, HOVER_HOOK)
-    end
+    if self.root == nil or self._destroying then return end
+    self._destroying = true
+    Tooltip.releaseOwner(self)
     instances[self] = nil
-    WorldMap.untrack(self.root)
-    if loaded then self.root:Destroy() end
+    local root = self.root
+    local first
+    local function drain(callback, ...)
+        local ok, err = Components.tryCleanup(callback, ...)
+        if not ok and first == nil then first = err end
+    end
+    if self.eventID ~= nil then drain(Event.Logic.Unsubscribe, self.eventID) end
+    drain(self._ClearHover, self)
+    drain(Tooltip.destroyOwned, root)
+    drain(Tooltip.unregisterContext, root)
+    if self.plot then
+        drain(Components.unsubscribe, self.plot, ui.Hook.ONMOUSEOVER, HOVER_HOOK)
+        drain(Components.unsubscribe, self.plot, ui.Hook.ONMOUSEREPEAT, HOVER_HOOK)
+        drain(Components.unsubscribe, self.plot, ui.Hook.ONMOUSELEAVE, HOVER_HOOK)
+    end
+    drain(Components.destroy, root, self.interfaceID)
     self.root, self.body, self.plot = nil, nil, nil
+    self._destroying = nil
     self.background, self.border, self.title, self.plotBackground = nil, nil, nil, nil
     self.grid, self.baseline, self.highlight, self.empty = nil, nil, nil, nil
     self.bars, self.edges, self.axisLabels, self.rangeLabels = nil, nil, nil, nil
     self.tooltip, self.tooltipContext = nil, nil
+    if first ~= nil then error(first, 0) end
 end
 
 function Renderer.shutdown(kind)

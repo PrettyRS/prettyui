@@ -1,5 +1,6 @@
 local Cursor = require("src/core/cursor")
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local DragFeedback = require("src/core/drag_feedback")
 local InterfaceMouse = require("src/core/mouse")
 local clamp = require("src/core/math").clamp
@@ -37,16 +38,19 @@ local CORNER = 35
 local NO_EDGE_OFFSETS = { left = 0, top = 0, right = 0, bottom = 0 }
 
 local function loaded(self)
-    return self.root ~= nil and ui.Interfaces:GetInterface(self.interfaceID) ~= nil
+    return self.root ~= nil and Lifetime.available(Lifetime.scope(self.root)) ~= nil
 end
 
-local function available(self)
+local function shown(self)
     return not WorldMap.isSuspended()
-        and loaded(self)
         and self.enabled
         and not self.root.hidden
         and self.root.visibleGlobal ~= false
-        and self.isVisible()
+        and (self.isVisible == nil or self.isVisible())
+end
+
+local function available(self)
+    return loaded(self) and shown(self)
 end
 
 local function resizeAxis(position, size, delta, leading, trailing, extent, minimum, maximum)
@@ -99,11 +103,33 @@ local function place(self, key, x, y, width, height, visible, raise)
         handle:SetSize(width, height)
     end
     if enabled and raise then handle:MoveToFront() end
+    return enabled
+end
+
+local function reuseHandleLayout(self, raise, visible, x, y, width, height)
+    local layout = self._handleLayout
+    if not layout or self.dragState or self.feedback or self.restoreHandle then return false end
+    if
+        layout.x ~= x
+        or layout.y ~= y
+        or layout.width ~= width
+        or layout.height ~= height
+        or layout.visible ~= visible
+    then
+        return false
+    end
+    if raise then
+        for index, key in ipairs(order) do
+            if layout.mask & (1 << (index - 1)) ~= 0 then self.handles[key]:MoveToFront() end
+        end
+    end
+    return true
 end
 
 function Resize:_Clear()
     local drag = self.dragState
     if drag then
+        self._handleLayout = nil
         InterfaceMouse.EndCapture(drag.component)
         if drag.captureExpanded then self.restoreHandle = drag.component end
     end
@@ -120,24 +146,34 @@ function Resize:_Refresh(raise)
         self:Destroy()
         return
     end
-    local visible = available(self)
+    local visible = shown(self)
     if not visible then self:_Clear() end
     local root = self.root
     local x, y, width, height = root.x, root.y, root.width, root.height
     local drag = self.dragState
     local expanded = drag and drag.captureExpanded
     local localVisible = visible and not expanded
+    -- Native getters are reflection-backed. Owned handles need no reinspection
+    -- while the root rectangle and visibility are unchanged.
+    if reuseHandleLayout(self, raise, localVisible, x, y, width, height) then return end
     -- Ten-unit hit areas straddle the edge, leaving the header and controls
     -- available outside the five-unit inner strip.
     -- limit the size of the corner handles to half the size of the root, so they don't overlap each other
     local reachX = math.min(CORNER, (width + BORDER * 2) // 2)
     local reachY = math.min(CORNER, (height + BORDER * 2) // 2)
-    for _, key in ipairs(order) do
+    local mask = 0
+    for index, key in ipairs(order) do
         if not expanded or key ~= drag.edge then
             local hx, hy, hw, hh = borderRectangle(edges[key], x, y, width, height, reachX, reachY)
-            place(self, key, hx, hy, hw, hh, localVisible, raise)
+            if place(self, key, hx, hy, hw, hh, localVisible, raise) then
+                mask = mask | (1 << (index - 1))
+            end
         end
     end
+    local layout = self._handleLayout or {}
+    layout.x, layout.y, layout.width, layout.height = x, y, width, height
+    layout.visible, layout.mask = localVisible, mask
+    self._handleLayout = layout
     self.restoreHandle = nil
     if expanded and raise then drag.component:MoveToFront() end
     if self.feedback then
@@ -152,15 +188,13 @@ end
 
 function Resize:_Begin(key, component, x, y)
     if not available(self) then return true end
+    -- Refreshing or detaching flow can move the handle after the hook was queued.
+    local mouse = InterfaceMouse.GetPosition(component, x, y)
+    if not mouse then return false end
     self:Cancel()
     if self.onBegin then self.onBegin() end
     if not available(self) then return false end
     InterfaceMouse.BeginCapture(component)
-    local mouse = InterfaceMouse.GetPosition(component, x, y)
-    if not mouse then
-        InterfaceMouse.EndCapture(component)
-        return false
-    end
     self.dragState = {
         edge = key,
         component = component,
@@ -254,23 +288,71 @@ function Resize:Destroy()
     if self.root == nil then return end
     WorldMap.unwatch(self)
     self:_Clear()
-    local interfaceLoaded = loaded(self)
     for _, key in ipairs(order) do
         local handle = self.handles[key]
-        WorldMap.untrack(handle)
-        if interfaceLoaded then handle:Destroy() end
+        if handle then
+            Components.destroy(handle, self.interfaceID)
+        end
     end
     controllers[self] = nil
     if next(controllers) == nil then Event.Logic.Unsubscribe(EVENT_ID) end
     self.root = nil
     self.parent = nil
     self.handles = nil
+    self._handleLayout = nil
     self.restoreHandle = nil
     self.setRect = nil
     self.isVisible = nil
     self.onBegin = nil
     self.constrainRect = nil
     self.onFinish = nil
+end
+
+local function initialize(self, parent, root)
+    local policyOptions = { _categoryPolicy = Components.policyOf(root) }
+    for _, key in ipairs(order) do
+        local handle = Components.new(ui.Layer, parent, policyOptions)
+        self.handles[key] = handle
+        handle.enabled = false
+        handle.clickthrough = true
+        Components.subscribe(
+            handle,
+            ui.Hook.ONCLICK,
+            "prettyui_control",
+            function(component, x, y)
+                return self:_Begin(key, component, x, y)
+            end
+        )
+        Components.subscribe(
+            handle,
+            ui.Hook.ONHOLD,
+            "prettyui_control",
+            function(component, x, y)
+                return self:_Move(component, x, y)
+            end
+        )
+        Components.subscribe(handle, ui.Hook.ONRELEASE, "prettyui_control", function() return self:_Finish() end)
+        Components.subscribe(handle, ui.Hook.ONDRAGCOMPLETE, "prettyui_control", function() return self:_Finish() end)
+    end
+    local wasEmpty = next(controllers) == nil
+    controllers[self] = true
+    if wasEmpty then
+        Event.Logic.Subscribe(EVENT_ID, function()
+            for controller in pairs(controllers) do
+                controller:_Refresh(false)
+            end
+        end)
+    end
+    self:Refresh()
+    WorldMap.watch(self, function(suspended)
+        self._handleLayout = nil
+        if suspended then
+            self:_Clear()
+        else
+            self:Refresh()
+        end
+    end)
+    return self
 end
 
 function Resize.new(parent, root, options)
@@ -291,45 +373,14 @@ function Resize.new(parent, root, options)
         onFinish = options.onFinish,
         handles = {},
     }, Resize)
-    local policyOptions = { _categoryPolicy = Components.policyOf(root) }
-    for _, key in ipairs(order) do
-        local handle = Components.new(ui.Layer, parent, policyOptions)
-        self.handles[key] = handle
-        handle.enabled = false
-        handle.clickthrough = true
-        handle:Subscribe(
-            ui.Hook.ONCLICK,
-            function(component, x, y)
-                return self:_Begin(key, component, x, y)
-            end
-        )
-        handle:Subscribe(
-            ui.Hook.ONHOLD,
-            function(component, x, y)
-                return self:_Move(component, x, y)
-            end
-        )
-        handle:Subscribe(ui.Hook.ONRELEASE, function() return self:_Finish() end)
-        handle:Subscribe(ui.Hook.ONDRAGCOMPLETE, function() return self:_Finish() end)
-    end
-    local wasEmpty = next(controllers) == nil
-    controllers[self] = true
-    if wasEmpty then
-        Event.Logic.Subscribe(EVENT_ID, function()
-            for controller in pairs(controllers) do
-                controller:_Refresh(false)
-            end
-        end)
-    end
-    self:Refresh()
-    WorldMap.watch(self, function(suspended)
-        if suspended then
-            self:_Clear()
-        else
-            self:Refresh()
+    return Components.withBatch(parent, function()
+        local ok, result = pcall(initialize, self, parent, root)
+        if not ok then
+            pcall(Resize.Destroy, self)
+            error(result, 0)
         end
+        return result
     end)
-    return self
 end
 
 return Resize

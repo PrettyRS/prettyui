@@ -59,7 +59,7 @@ local canWatchMovement = classicTransmitID ~= nil or lock.varID ~= nil
 local movement = {
     read = function()
         if NativeInterfaceSettings.isClassicUI() then
-            return not Settings.get("allowClassicMovement") and "classic"
+            return Settings.get("allowClassicMovement") and "classic-unlocked" or "classic"
         end
         return Settings.get("respectInterfaceLock") and lock.read() and "modern"
     end,
@@ -121,6 +121,10 @@ local function unwatch(setting, owner)
 end
 
 function NativeInterfaceSettings.isLocked() return lock.read() end
+function NativeInterfaceSettings.isNativeEditingLocked()
+    if NativeInterfaceSettings.isClassicUI() then return not Settings.get("allowClassicMovement") end
+    return NativeInterfaceSettings.isLocked()
+end
 function NativeInterfaceSettings.watchLock(owner, callback)
     if lock.varID ~= nil then watch(lock, owner, callback) end
 end

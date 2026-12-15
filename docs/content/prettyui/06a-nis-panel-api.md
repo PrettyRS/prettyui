@@ -8,12 +8,15 @@ weight: 6
 ## NisPanel {#nis-panel-api}
 
 A draggable, resizable panel that follows the player's interface lock and
-background transparency settings. Panels can share tabs with other `NisPanel`s
-or compatible native windows. In Classic Interface, they use a shared right sidebar.
+background transparency settings. Both interface modes support floating panels
+and PrettyUI tab groups. Native-window docking is available only in Modern.
 
 ```lua
+-- toggleButton is a plugin-owned RibbonButton; see the complete ContentLayer example below.
 local panel = prettyui.NisPanel.new({
     id = "my-plugin:encounter",
+    active = false,
+    toggleButton = toggleButton,
     x = 80,
     y = 80,
     width = 300,
@@ -55,16 +58,21 @@ construction. Pass an explicit parent for a custom mount.
   **dockTo**.
 
 `active`
-: Starts enabled by default. Set false to defer opening to the ribbon.
+: Starts enabled by default. Set false when the plugin owns the opening control.
   Saved enabled state overrides this default.
+`toggleButton`
+: The plugin-owned control that opens and closes this panel. Every
+  NisPanel should have one. Use **SetToggleButton** when a native layer remount
+  replaces the button. 
+
 
 `categoryID`
 : Defaults to **"auto"**. See [Component IDs](#component-ids).
 
 `x`, `y`, `xAnchor`, `yAnchor`
 : Initial parent-relative position and optional proportional anchors.
-  Omitted coordinates place the panel beside the ribbon on first enable.
-
+  Each omitted axis starts at 80 units, clamped to the available parent space,
+  when the panel is first shown. Saved Classic and Modern positions are independent.
 `width`, `height`
 : Optional dimensions in interface units. Defaults to **300 × 400**.
 
@@ -74,9 +82,9 @@ construction. Pass an explicit parent for a custom mount.
 
 `tabIcon`
 : A loaded **Plugin.resources** image or a built-in
-  **id.Sprite** ID such as **id.Sprite.CHILD_TAB_ICON_NOTES**. This sets the icon for the tab and ribbon button.
+  **id.Sprite** ID such as **id.Sprite.CHILD_TAB_ICON_NOTES**. This describes panel tabs only.
 `tabText`
-: Hover text for the tab and automatic ribbon button. Defaults to **"Panel"**.
+: Hover text for panel tabs. Defaults to **"Panel"**.
 
 `buildContent(panel)`
 : Builds content when the page becomes selected. Use **panel:Add…** helpers or
@@ -98,10 +106,10 @@ construction. Pass an explicit parent for a custom mount.
 
 ### Content lifecycle
 
-Create controls inside **buildContent**, not after construction. Switching tabs,
-disabling the panel, or collapsing the Classic sidebar releases its content.
-Selecting it again calls **buildContent** and restores its scroll position.
-Resizing and interface locking do not rebuild content.
+Create controls inside **buildContent**, not after construction. Switching tabs
+or hiding the panel releases its content. Selecting it again calls
+**buildContent** and restores its scroll position. Resizing, locking, and UI-mode
+changes do not rebuild content.
 
 Keep persistent values in plugin state: control handles are invalid after
 cleanup. The returned cleanup function runs first, then **OnCleanup** callbacks
@@ -154,36 +162,36 @@ destroyed. Cleanup also runs on **Destroy()** or a failed build.
 ### Docking and visibility
 
 While unlocked, drag panels together to group them, drag tabs to reorder, or
-drag a tab out to detach it. Native docking requires a direct mount on
-`TOPLEVEL_V2__GAME_AREA` and a compatible native tab band or window header.
-Only the selected page builds content.
+drag a tab out to detach it. In Modern, native docking requires a direct mount
+on `TOPLEVEL_V2__GAME_AREA` and a compatible native tab band or window header.
+Classic uses floating panels and PrettyUI-only groups. Switching to Classic
+temporarily detaches native-docked panels; returning to Modern restores their
+compatible saved native membership. Only the selected page builds content.
 
 If when enabled a standalone panel is covering more than half of another `NisPanel`, it will dock to it.
 
-Saved native membership restores when its host becomes available; until then,
-the panel remains standalone. Docked content can draw above overlapping native
-windows rather than following native window occlusion.
+Saved Modern native membership restores when its compatible host becomes available;
+until then, the panel remains standalone. Docked content can draw above
+overlapping native windows rather than following native window occlusion.
 
 `DockTo(target)`
 : Joins and selects a panel group. Both panels must be visible, unlocked, on the
   same parent, with target dimensions satisfying every member's size limits.
   Group minimum height is **49**.
-  For existing groups, pass their active panels to merge them. Also accepts a
-  compatible native frame component or packed frame component ID. Returns false
-  when docking is unavailable, including in Classic Interface. Use **dockTo**
-  for startup defaults.
+  For existing groups, pass their active panels to merge them. In Modern, also
+  accepts a compatible native frame component or packed frame component ID.
+  Returns false when docking or native layout editing is unavailable. Use **dockTo** for startup defaults.
 
 `Undock()`
 : Detaches and saves the panel as standalone. Native docking restores its
   previous standalone bounds; PrettyUI groups retain their current bounds.
-  No-op in Classic Interface.
 
 `SelectTab()`
-: Selects this panel's tab, or enables and selects its Classic sidebar page.
+: Selects this panel's PrettyUI or native tab.
 
 `SetSize(width, height)`
-: Resizes the panel or its PrettyUI group within configured limits.
-  No-op when native-docked or in Classic Interface, where the host owns sizing.
+: Resizes the floating panel or its PrettyUI group within configured limits.
+  Native-docked dimensions remain owned by the native host.
 
 `SetActive(active)`, `IsActive()`
 : Sets or reads enabled state, independently of tab selection. Disabling
@@ -198,20 +206,98 @@ windows rather than following native window occlusion.
 
 `Close()`
 : Deactivates, calls **onClose**, then optionally destroys the panel.
-  Also used by the close button, visible only while unlocked.
+  Also used by the floating close button while unlocked.
 
 `Destroy()`
-: Cleans up content and removes the panel and ribbon button without forgetting
-  saved state. Call during plugin shutdown. **Hide()** and **Close()** retain
-  the ribbon button for reopening unless **destroyOnClose** is true.
+: Cleans up content and removes the panel without forgetting saved state. Call
+  during plugin shutdown. **Hide()** and **Close()** preserve a reusable shell
+  unless **destroyOnClose** is true. There is no automatic reopening button.
+
+`SetToggleButton(button)`
+: Associates a live **RibbonButton**, keeps its active artwork synchronized with
+  **Show**, **Hide**, and **Close**, and replaces any prior association.
 
 {{% /api-card %}}
 
 {{% /api-grid %}}
 
-### Automatic panel ribbon {#panel-ribbon}
+### Plugin-owned reopening controls {#panel-reopening}
 
-Panels automatically use a ribbon in Modern Interface or a sidepanel in Classic
-Interface, depending on the user's UI mode.
+Plugins own panel visibility controls. A native ContentLayer is one suitable
+location. Enable it in `plugin.json`:
+
+```json
+{
+  "hasRibbonIcon": true
+}
+```
+
+Mount and remount only the plugin-owned view. Construct the panel lazily after
+`GAME_AREA` exists. Associate its launcher during construction, then re-associate
+the replacement button whenever the native layer remounts:
+
+```lua
+local contentView
+local panel
+local toggleButton
+
+local function ensurePanel()
+    if panel then return panel, false end
+    local gameArea = ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__GAME_AREA)
+    if not gameArea then return nil, false end
+    panel = prettyui.NisPanel.new(gameArea, {
+        id = "my-plugin:encounter",
+        active = false,
+        destroyOnClose = false,
+        toggleButton = toggleButton,
+        tabIcon = id.Sprite.CHILD_TAB_ICON_NOTES,
+        tabText = "Encounter",
+        buildContent = function(view)
+            view:AddTitle("Encounter")
+        end,
+    })
+    return panel, true
+end
+
+local function togglePanel()
+    local current, created = ensurePanel()
+    if not current then
+        toggleButton:SetActive(false)
+    elseif created or not current:IsActive() then
+        current:Show()
+    else
+        current:Hide()
+    end
+end
+
+Event.ContentLayerReady.Subscribe("my-plugin-content", function(event)
+    if contentView then contentView:Destroy() end
+    contentView = prettyui.SimpleView.new(event.component, {
+        width = 0,
+        height = 0,
+        widthAnchor = 1,
+        heightAnchor = 1,
+    })
+    toggleButton = contentView:AddRibbonButton(
+        id.Sprite.CHILD_TAB_ICON_NOTES,
+        togglePanel,
+        { tooltip = "Toggle encounter panel" }
+    )
+    if panel then panel:SetToggleButton(toggleButton) end
+end)
+
+function PluginShutdown()
+    Event.ContentLayerReady.Unsubscribe("my-plugin-content")
+    if contentView then
+        contentView:Destroy()
+        contentView = nil
+        toggleButton = nil
+    end
+    if panel then
+        panel:Destroy()
+        panel = nil
+    end
+end
+```
 
 {{% /doc-section %}}
