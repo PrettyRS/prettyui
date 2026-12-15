@@ -1,9 +1,9 @@
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local Stream = require("src/core/time_graph_stream")
 local Wheel = require("src/core/wheel")
 local Tooltip = require("src/tooltip")
 local clamp = require("src/core/math").clamp
-local WorldMap = require("src/core/world_map")
 
 local TimeGraph = {}
 TimeGraph.__index = TimeGraph
@@ -24,6 +24,10 @@ local BAR_GAP = 2
 local PULSE_TICKS = 60 -- 1.2 seconds at the client's fixed 50 Hz.
 local instances = {}
 local nextID = 0
+
+local function nativeAvailable(component)
+    return component ~= nil and Lifetime.available(Lifetime.scope(component)) ~= nil
+end
 
 local function dimension(value, fallback)
     if value == nil then return fallback end
@@ -98,7 +102,8 @@ end
 
 local function bindLiveUpdates(self, model, bus)
     local function hover(_, x, y)
-        if self.root == nil or self.plotWidth == nil or self.plotWidth <= 0 then return true end
+        if not nativeAvailable(self.root) or not nativeAvailable(self.plot) then return true end
+        if self.plotWidth == nil or self.plotWidth <= 0 then return true end
         local slot = clamp(math.floor(x * self.visibleCount / self.plotWidth) + 1, 1, self.visibleCount)
         if self.hoverSlot ~= slot or self.hoverX ~= x or self.hoverY ~= y then
             self.hoverSlot, self.hoverX, self.hoverY = slot, x, y
@@ -106,10 +111,10 @@ local function bindLiveUpdates(self, model, bus)
         end
         return true
     end
-    self.plot:Subscribe(ui.Hook.ONMOUSEOVER, hover)
-    self.plot:Subscribe(ui.Hook.ONMOUSEREPEAT, hover)
-    self.plot:Subscribe(ui.Hook.ONMOUSELEAVE, function()
-        if self.root ~= nil then
+    Components.subscribe(self.plot, ui.Hook.ONMOUSEOVER, "prettyui_control", hover)
+    Components.subscribe(self.plot, ui.Hook.ONMOUSEREPEAT, "prettyui_control", hover)
+    Components.subscribe(self.plot, ui.Hook.ONMOUSELEAVE, "prettyui_control", function()
+        if nativeAvailable(self.root) and nativeAvailable(self.plot) then
             self.hoverSlot = nil
             self:_RenderHover()
         end
@@ -136,7 +141,7 @@ local function buildPlot(self, options, model)
     self.plot = Components.new(ui.Layer, self.root)
     self.plot.clickthrough = false
     if self.zoomable then
-        self.plot:Subscribe(ui.Hook.ONSCROLLWHEEL, function(_, delta)
+        Components.subscribe(self.plot, ui.Hook.ONSCROLLWHEEL, "prettyui_control", function(_, delta)
             if delta < 0 then
                 self:ZoomIn()
             elseif delta > 0 then
@@ -165,6 +170,53 @@ local function buildPlot(self, options, model)
     self.highlight = rectangle(self.plot, 0xF2C66D33)
     Components.setHidden(self.highlight, true)
     self.readout = label(self.root, TEXT_RGBA, ui.AlignMode.BOTTOMRIGHT)
+end
+
+local function buildGraph(self, parent, options, metric, model, bus, width, height)
+    self.root = Components.new(ui.Layer, parent, options)
+    Tooltip.own(self, self.root, parent)
+    self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
+    self.root:SetSize(width, height, self.widthAnchor, self.heightAnchor)
+    Components.setHidden(self.root, options.visible == false)
+    self.root.clickthrough = false
+    Wheel.bind(self.root, options)
+
+    self.background = rectangle(self.root, BACKGROUND_RGBA)
+    self.border = rectangle(self.root, 0x766341FF)
+    self.border.fill = false
+    self.border.outlineThickness = 1
+    self.header = Components.new(ui.Layer, self.root)
+    Wheel.bind(self.header, options)
+    if metric.spriteID ~= nil then
+        self.icon = Components.new(ui.Sprite, self.header)
+        self.icon.spriteID = metric.spriteID
+        self.icon.clickthrough = true
+    else
+        self.title = label(self.header, GOLD_RGBA)
+        self.title.font = id.Font.CINZEL_13PT_BOLD
+        self.title.content = self.label
+    end
+    local parentContext = Tooltip.getContext(parent)
+    self.tooltipContext = Tooltip.registerContext(
+        self.root,
+        parentContext and parentContext.parent or parent,
+        function(target)
+            local x, y
+            if parentContext then
+                x, y = parentContext.position(self.root)
+            else
+                x, y = self.root.x, self.root.y
+            end
+            return x + target.x, y + target.y
+        end,
+        parentContext
+    )
+    Tooltip.bind(self, self.header, self.root, nil)
+
+    buildPlot(self, options, model)
+
+    bindLiveUpdates(self, model, bus)
+    self:_Render()
 end
 
 -- options.metric = { id, label?, spriteID?, rgba? } is reusable metadata.
@@ -215,49 +267,11 @@ function TimeGraph.new(parent, options)
     self.dirty = true
 
     self.interfaceID = parent.interfaceID
-    self.root = Components.new(ui.Layer, parent, options)
-    self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
-    self.root:SetSize(width, height, self.widthAnchor, self.heightAnchor)
-    Components.setHidden(self.root, options.visible == false)
-    self.root.clickthrough = false
-    Wheel.bind(self.root, options)
-
-    self.background = rectangle(self.root, BACKGROUND_RGBA)
-    self.border = rectangle(self.root, 0x766341FF)
-    self.border.fill = false
-    self.border.outlineThickness = 1
-    self.header = Components.new(ui.Layer, self.root)
-    Wheel.bind(self.header, options)
-    if metric.spriteID ~= nil then
-        self.icon = Components.new(ui.Sprite, self.header)
-        self.icon.spriteID = metric.spriteID
-        self.icon.clickthrough = true
-    else
-        self.title = label(self.header, GOLD_RGBA)
-        self.title.font = id.Font.CINZEL_13PT_BOLD
-        self.title.content = self.label
+    local ok, err = pcall(buildGraph, self, parent, options, metric, model, bus, width, height)
+    if not ok then
+        pcall(self.Destroy, self)
+        error(err, 0)
     end
-    local parentContext = Tooltip.getContext(parent)
-    self.tooltipContext = Tooltip.registerContext(
-        self.root,
-        parentContext and parentContext.parent or parent,
-        function(target)
-            local x, y
-            if parentContext then
-                x, y = parentContext.position(self.root)
-            else
-                x, y = self.root.x, self.root.y
-            end
-            return x + target.x, y + target.y
-        end,
-        parentContext
-    )
-    Tooltip.bind(self, self.header, self.root, nil)
-
-    buildPlot(self, options, model)
-
-    bindLiveUpdates(self, model, bus)
-    self:_Render()
     return self
 end
 
@@ -301,6 +315,10 @@ function TimeGraph:_Layout(width, height)
 end
 
 function TimeGraph:_RenderHover()
+    if not nativeAvailable(self.root) or not nativeAvailable(self.plot) or not nativeAvailable(self.highlight) then
+        if self.bucketTooltip then self.bucketTooltip:Hide() end
+        return
+    end
     local model = self.model
     local index = self.hoverSlot and self.hoverSlot + model.count - self.visibleCount
     local value, startSeconds, endSeconds
@@ -343,7 +361,7 @@ end
 
 function TimeGraph:_PulseLiveBar()
     local bar = self.bars[self.visibleCount]
-    if bar.hidden then return end
+    if not nativeAvailable(bar) or bar.hidden then return end
     local phase = (self.model.elapsedTicks % PULSE_TICKS) / PULSE_TICKS
     bar.alpha = self.liveOpacity * (0.55 + 0.20 * math.cos(phase * math.pi * 2))
 end
@@ -375,6 +393,7 @@ local function renderBars(self, model, scale, high, span, plotWidth, drawableHei
 end
 
 function TimeGraph:_Render()
+    if not nativeAvailable(self.root) or not nativeAvailable(self.plot) then return end
     if self.root.hidden or self.root.visibleGlobal == false then return end
     local width, height = math.max(0, self.root.width), math.max(0, self.root.height)
     local geometryChanged = width ~= self.width or height ~= self.height
@@ -443,7 +462,7 @@ end
 
 -- Zoom selects the newest buckets, without changing interval, history or total.
 function TimeGraph:SetZoom(zoom, notify)
-    if self.root == nil then return false end
+    if not nativeAvailable(self.root) then return false end
     local count = visibleBuckets(self.model.capacity, zoom)
     if count == self.visibleCount then return false end
     self.visibleCount = count
@@ -472,7 +491,7 @@ function TimeGraph:GetSnapshot()
 end
 
 function TimeGraph:Reset()
-    if self.root == nil then return false end
+    if not nativeAvailable(self.root) then return false end
     self.model:Reset()
     self.hoverSlot = nil
     self.dirty = true
@@ -481,7 +500,7 @@ function TimeGraph:Reset()
 end
 
 function TimeGraph:SetVisible(visible)
-    if self.root == nil then return false end
+    if not nativeAvailable(self.root) then return false end
     Components.setHidden(self.root, visible ~= true)
     if self.root.hidden then Tooltip.hideContextTooltips(self.root) end
     self.hoverSlot = nil
@@ -492,7 +511,7 @@ end
 
 -- Width/height remain offsets against the constructor's size anchors.
 function TimeGraph:SetSize(width, height)
-    if self.root == nil then return false end
+    if not nativeAvailable(self.root) then return false end
     width, height = dimension(width, DEFAULT_WIDTH), dimension(height, DEFAULT_HEIGHT)
     self.root:SetSize(width, height, self.widthAnchor, self.heightAnchor)
     self.dirty = true
@@ -501,21 +520,31 @@ function TimeGraph:SetSize(width, height)
 end
 
 function TimeGraph:Destroy()
-    if self.root == nil then return end
-    Event.Logic.Unsubscribe(self.eventID)
-    self.bus.Update.Unsubscribe(self.listener)
-    Tooltip.unbind(self)
-    Tooltip.unregisterContext(self.root)
+    if self.root == nil or self._destroying then return end
+    self._destroying = true
+    Tooltip.releaseOwner(self)
     instances[self] = nil
-    WorldMap.untrack(self.root)
-    if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+    local root = self.root
+    local first
+    local function drain(callback, ...)
+        local ok, err = Components.tryCleanup(callback, ...)
+        if not ok and first == nil then first = err end
+    end
+    if self.eventID ~= nil then drain(Event.Logic.Unsubscribe, self.eventID) end
+    if self.listener ~= nil then drain(self.bus.Update.Unsubscribe, self.listener) end
+    drain(Tooltip.destroyOwned, root)
+    drain(Tooltip.unbind, self)
+    drain(Tooltip.unregisterContext, root)
+    drain(Components.destroy, root, self.interfaceID)
     self.root = nil
+    self._destroying = nil
     self.listener = nil
     self.hoverSlot = nil
     self.bars, self.grid, self.yLabels, self.xLabels = nil, nil, nil, nil
     self.background, self.border, self.header, self.title, self.icon = nil, nil, nil, nil, nil
     self.plot, self.plotBackground, self.baseline, self.highlight, self.readout = nil, nil, nil, nil, nil
     self.bucketTooltip, self.tooltipContext = nil, nil
+    if first ~= nil then error(first, 0) end
 end
 
 function TimeGraph.Shutdown()

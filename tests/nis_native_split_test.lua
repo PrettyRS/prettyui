@@ -2,7 +2,7 @@ local Fixture = require("tests/nis_fixture")
 local nativeScene = require("tests/nis_native_fixture")
 
 local function nativeHook(component, kind)
-    local _, callback = next(component.namedSubscriptions[kind] or {})
+    local _, callback = next(component.subscriptions[kind] or {})
     assert(callback and callback(component, 10, 10), "observer must leave native input enabled")
 end
 
@@ -60,7 +60,7 @@ Fixture.run("rapid native selections leave a leading PrettyUI tab and five nativ
         pointer.x, pointer.y = source.xyGlobal.x + 10, source.xyGlobal.y + 10
         nativeHook(source, ui.Hook.ONCLICK)
         -- Native HOLD on a slightly moving click is not a native DRAG.
-        for _, hold in pairs(source.namedSubscriptions[ui.Hook.ONHOLD] or {}) do
+        for _, hold in pairs(source.subscriptions[ui.Hook.ONHOLD] or {}) do
             hold(source, 11, 10)
         end
         nextHost.frame.nativeShown = true

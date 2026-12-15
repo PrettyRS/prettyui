@@ -45,7 +45,7 @@ parent.width = 600
 parent.height = 400
 
 ui = {
-    Hook = { ONMOUSEOVER = 1, ONMOUSELEAVE = 2, ONMOUSEREPEAT = 3 },
+    Hook = { ONMOUSEOVER = 1, ONMOUSELEAVE = 2, ONMOUSEREPEAT = 3, ONRESIZE = 4 },
     AlignMode = { TOPLEFT = 1, CENTRE = 2 },
     Layer = {
         new = function(owner, categoryID, dynamicID)

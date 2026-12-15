@@ -1,5 +1,6 @@
 -- Owns the transient docking preview; never changes native membership.
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local Sprites = require("src/core/sprites")
 local TabLayout = require("src/nis/native_tab_layout")
 local Overflow = require("src/nis/native_overflow")
@@ -52,18 +53,13 @@ function NativePreview.new(Host, View, actions)
         if state.overflow then attempt(function() state.overflow:Destroy() end) end
         if state.chrome then
             attempt(function()
-                if
-                    ui.Interfaces:GetInterface(state.interfaceID) ~= nil
-                    and same(state.area, component(id.Component.TOPLEVEL_V2__GAME_AREA))
-                then
-                    state.chrome:Destroy()
-                end
+                Components.destroy(state.chrome, state.interfaceID)
                 state.chrome = nil
             end)
         end
-        if failed then error(failed) end
         previewState = nil
-        actions.stopTick()
+        attempt(actions.stopTick)
+        if failed then error(failed, 0) end
     end
 
     local function validCandidate(panel, host, group)
@@ -71,7 +67,7 @@ function NativePreview.new(Host, View, actions)
             and panel
             and not panel._destroyed
             and panel.root
-            and ui.Interfaces:GetInterface(panel.interfaceID)
+            and Lifetime.available(Lifetime.scope(panel.root))
             and same(panel.parent, component(id.Component.TOPLEVEL_V2__GAME_AREA))
             and host.frame
             and host.spec
@@ -135,7 +131,6 @@ function NativePreview.new(Host, View, actions)
 
     local function createPreview(panel, host, group, members, synthetic)
         local chrome = Components.new(ui.Layer, panel.parent, { _categoryPolicy = "auto" })
-        chrome.clickthrough, chrome.enabled = true, false
         local state = {
             panel = panel,
             area = panel.parent,
@@ -153,6 +148,7 @@ function NativePreview.new(Host, View, actions)
             insertion = {},
         }
         previewState = state -- cleanup also covers partially constructed previews
+        chrome.clickthrough, chrome.enabled = true, false
         state.previewHost = {
             chrome = chrome,
             frame = host.frame,
@@ -275,8 +271,8 @@ function NativePreview.new(Host, View, actions)
         if WorldMap.isSuspended() then return nil end
         local ok, chrome, insertion = pcall(preview, panel, host, pointerX)
         if not ok then
-            Preview.clear(panel)
-            error(chrome)
+            pcall(Preview.clear, panel)
+            error(chrome, 0)
         end
         return chrome, insertion
     end
@@ -288,7 +284,7 @@ function NativePreview.new(Host, View, actions)
                 state.panel._destroyed
                 or not state.panel.root
                 or not state.panel.dragState
-                or not ui.Interfaces:GetInterface(state.panel.interfaceID)
+                or not Lifetime.available(Lifetime.scope(state.panel.root))
                 or not same(state.panel.parent, component(id.Component.TOPLEVEL_V2__GAME_AREA))
                 or identity(component(state.frame)) ~= state.key
             then

@@ -94,6 +94,7 @@ ui = {
 
 id = {
     Font = setmetatable({}, { __index = function(_, name) return name end }),
+    Sprite = setmetatable({}, { __index = function(_, name) return name end }),
 }
 
 local layoutResizes = {}

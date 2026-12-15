@@ -1,6 +1,7 @@
 local Components = require("src/core/components")
 local Sprites = require("src/core/sprites")
-local WorldMap = require("src/core/world_map")
+local Tooltip = require("src/tooltip")
+local Lifetime = require("src/core/component_lifetime")
 
 local OverheadBar = {}
 OverheadBar.__index = OverheadBar
@@ -23,9 +24,7 @@ local function sprite(parent, spriteID, width, height)
     return component
 end
 
-local function create(entity, targetType, options)
-    options = options or {}
-    if entity == nil or entity.isValid ~= true then return nil end
+local function build(entity, targetType, options, parent)
     local variant = byName[options.variant or "health.default"]
     assert(variant, "Unknown overhead bar variant: " .. tostring(options.variant))
     local value = options.value == nil and 1 or options.value
@@ -33,10 +32,6 @@ local function create(entity, targetType, options)
         type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge,
         "Overhead bar value must be a finite fraction"
     )
-    local parent = options.parent
-        or ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__ROOT)
-        or ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__GAME_AREA)
-    if parent == nil then return nil end
     local heightAboveGround = options.heightAboveGround
     if heightAboveGround == nil then
         if targetType == "loc" then heightAboveGround = 512 end
@@ -58,6 +53,7 @@ local function create(entity, targetType, options)
         visible = options.hidden ~= true,
     }, OverheadBar)
     self.root = Components.new(ui.Layer, parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetSize(variant.width, variant.height)
     self.root.clickthrough = true
     Components.setHidden(self.root, true)
@@ -72,6 +68,16 @@ local function create(entity, targetType, options)
     if self.root == nil then return nil end
     Event.Logic.Subscribe(self.eventID, function() self:Update() end)
     return self
+end
+
+local function create(entity, targetType, options)
+    if entity == nil or entity.isValid ~= true then return nil end
+    options = options or {}
+    local parent = options.parent
+        or ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__ROOT)
+        or ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__GAME_AREA)
+    if parent == nil then return nil end
+    return Components.withBatch(parent, function() return build(entity, targetType, options, parent) end)
 end
 
 function OverheadBar.forNPC(npc, options)
@@ -114,7 +120,7 @@ end
 
 function OverheadBar:Update()
     if self.root == nil then return false end
-    if ui.Interfaces:GetInterface(self.interfaceID) == nil or not self.entity.isValid then
+    if Lifetime.available(Lifetime.scope(self.root)) == nil or not self.entity.isValid then
         self:Destroy()
         return false
     end
@@ -168,15 +174,17 @@ end
 
 function OverheadBar:Hide()
     self.visible = false
-    if self.root then Components.setHidden(self.root, true) end
+    if self.root and Lifetime.available(Lifetime.scope(self.root)) then Components.setHidden(self.root, true) end
 end
 
 function OverheadBar:Destroy()
+    Tooltip.releaseOwner(self)
     Event.Logic.Unsubscribe(self.eventID)
     active[self] = nil
+    local firstError
     if self.root then
-        WorldMap.untrack(self.root)
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        local ok, err = pcall(Components.destroy, self.root, self.interfaceID)
+        if not ok then firstError = err end
         self.root = nil
     end
     self.fill = nil
@@ -184,6 +192,7 @@ function OverheadBar:Destroy()
     self.background = nil
     self.entity = nil
     self.parent = nil
+    if firstError ~= nil then error(firstError, 0) end
 end
 
 function OverheadBar.Shutdown()

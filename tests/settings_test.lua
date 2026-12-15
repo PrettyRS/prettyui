@@ -1,3 +1,5 @@
+local Interfaces = require("tests/interface_fixture")
+
 local function expect(actual, expected, message)
     assert(actual == expected, message .. ": expected " .. tostring(expected) .. ", got " .. tostring(actual))
 end
@@ -29,9 +31,14 @@ local function newView(parent, viewOptions)
         refreshes = 0,
         backgroundRefreshes = 0,
         controls = {},
-        root = { subscriptions = {} },
+        root = Interfaces.component({ subscriptions = {} }, parent),
     }
-    function view.root:Subscribe(hook, key, callback) self.subscriptions[hook] = { key = key, callback = callback } end
+    function view.root:Subscribe(hook, key, callback)
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][key] = callback
+    end
+    function view.root:Unsubscribe(hook, key) self.subscriptions[hook][key] = nil end
+    function view.root:Destroy() self.destroyed = true end
     function view.AddTitle(_, titleOptions) view.title = titleOptions end
     function view.AddText(_, textOptions) view.description = textOptions end
     function view.AddCheckboxButton(_, choices, controlOptions)
@@ -51,7 +58,10 @@ local function newView(parent, viewOptions)
     end
     function view:Refresh() self.refreshes = self.refreshes + 1 end
     function view:RefreshRowBackgrounds() self.backgroundRefreshes = self.backgroundRefreshes + 1 end
-    function view:Destroy() self.destroyed = true end
+    function view:Destroy()
+        require("src/core/components").destroy(self.root, self.interfaceID)
+        self.destroyed = true
+    end
     views[#views + 1] = view
     return view
 end
@@ -77,7 +87,7 @@ Settings.set("allowClassicMovement", true)
 expect(movementCalls, 1, "unchanged preference does not notify movement consumers")
 expect(#writes, 2, "unchanged preference is still persisted")
 
-local parent = { interfaceID = 10, destroyed = false }
+local parent = Interfaces.component({ interfaceID = 10, destroyed = false })
 Settings.mount({ component = parent })
 local first = views[#views]
 expect(first.parent, parent, "settings mount uses the client-owned parent")
@@ -87,7 +97,7 @@ expect(first.controls.movement:IsSelected("allowClassicMovement"), true, "mount 
 expect(first.controls.movement:IsSelected("respectInterfaceLock"), true, "mount reads saved Modern preference")
 expect(first.controls.movement:IsSelected("showClassicLockButton"), true, "mount reads lock-button visibility")
 expect(first.backgroundRefreshes, 1, "mount paints row backgrounds")
-first.root.subscriptions[ui.Hook.ONRESIZE].callback()
+first.root.subscriptions[ui.Hook.ONRESIZE].prettyui_settings()
 expect(first.refreshes, 1, "native resize refreshes the settings view")
 
 first.controls.movement.options.onChange(nil, nil, "respectInterfaceLock", false)
@@ -102,7 +112,7 @@ expect(first.controls.movement:IsSelected("allowClassicMovement"), false, "globa
 expect(first.controls.movement.updates, beforeSync + 1, "global lock synchronizes exactly once")
 expect(movementCalls, 4, "checkbox synchronization does not recurse")
 
-local replacementParent = { interfaceID = 11, destroyed = false }
+local replacementParent = Interfaces.component({ interfaceID = 11, destroyed = false })
 Settings.mount({ component = replacementParent })
 local replacement = views[#views]
 expect(first.destroyed, true, "remount retires the old settings view")
@@ -131,11 +141,15 @@ expect(
     "sole mounted checkbox remains synchronized"
 )
 
-interfaces[11] = nil
+local getInterface = ui.Interfaces.GetInterface
+ui.Interfaces.GetInterface = function(api, interfaceID)
+    if interfaceID == replacementParent.interfaceID then return nil end
+    return getInterface(api, interfaceID)
+end
 local unloadedUpdates = replacement.controls.movement.updates
 Settings.set("allowClassicMovement", false)
 expect(replacement.controls.movement.updates, unloadedUpdates, "unloaded settings interfaces are not written")
-interfaces[11] = true
+ui.Interfaces.GetInterface = getInterface
 Settings.unmount()
 expect(replacement.destroyed, true, "unmount destroys the owned settings view")
 expect(replacementParent.destroyed, false, "unmount preserves the client parent")

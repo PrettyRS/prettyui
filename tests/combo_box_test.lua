@@ -14,10 +14,15 @@ local function comboField(parent, categoryID, dynamicID)
         hasSelection = false,
         selectedID = -1,
         selectedLabel = "",
+        subscriptions = {},
     }
     function result.SetPos() end
     function result.SetSize() end
-    function result.Subscribe() end
+    function result:Subscribe(hook, key, callback)
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][key] = callback
+    end
+    function result:Unsubscribe(hook, key) self.subscriptions[hook][key] = nil end
     function result:Clear()
         self.entries = {}
         self.entryLabels = {}
@@ -113,6 +118,9 @@ package.loaded["src/tooltip"] = {
     bind = function() end,
     set = function() return true end,
     unbind = function() end,
+    own = function() end,
+    releaseOwner = function() end,
+    destroyOwned = function() end,
 }
 package.loaded["src/ordered_combo_box"] = {
     new = function(_, options)

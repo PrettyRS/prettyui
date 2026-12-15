@@ -150,6 +150,7 @@ local function buildSelectionButton(kind, parent, choices, options)
 
     self.interfaceID = parent.interfaceID
     self.root = Components.new(ui.Layer, parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(width, height, options.widthAnchor or 0, 0)
     self.root.clickthrough = false
@@ -199,18 +200,18 @@ local function buildSelectionButton(kind, parent, choices, options)
         item.label.maxLines = 1
         item.label.clickthrough = true
 
-        row:Subscribe(ui.Hook.ONMOUSEOVER, function()
+        Components.subscribe(row, ui.Hook.ONMOUSEOVER, "prettyui_control", function()
             if self.disabled or item.disabled then return false end
             item.hovered = true
             self:_UpdateItem(item)
             return true
         end)
-        row:Subscribe(ui.Hook.ONMOUSELEAVE, function()
+        Components.subscribe(row, ui.Hook.ONMOUSELEAVE, "prettyui_control", function()
             item.hovered = false
             self:_UpdateItem(item)
             return true
         end)
-        row:Subscribe(ui.Hook.ONCLICK, function()
+        Components.subscribe(row, ui.Hook.ONCLICK, "prettyui_control", function()
             if self.disabled or item.disabled then return false end
             if self.kind == "radio" then
                 if item.selected then return false end
@@ -251,7 +252,7 @@ function SelectionButton:_BindWrapping()
         item.label.maxLines = self.maxLines
     end
     -- Every label has the same width, so the first one's resizes cover the whole list.
-    self.items[1].label:Subscribe(ui.Hook.ONRESIZE, "prettyui_selection_wrap", function()
+    Components.subscribe(self.items[1].label, ui.Hook.ONRESIZE, "prettyui_selection_wrap", function()
         self:_Rewrap()
         return true
     end)
@@ -400,6 +401,7 @@ function SelectionButton:SetOptionTooltip(value, tooltip)
 end
 
 function SelectionButton:Destroy()
+    Tooltip.releaseOwner(self)
     for _, item in ipairs(self.items) do
         Tooltip.unbind(item, "tooltipAttachment")
     end
@@ -409,7 +411,7 @@ function SelectionButton:Destroy()
     end
     Tooltip.unbind(self)
     if self.root then
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
     end
     self.items = {}

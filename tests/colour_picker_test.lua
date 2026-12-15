@@ -27,11 +27,12 @@ local function component(parent, kind, categoryID, dynamicID)
     end
     function result:SetX(x) self.x = x end
     function result:SetY(y) self.y = y end
-    function result:Subscribe(hook, callback)
-        self.subscriptions[hook] = callback
+    function result:Subscribe(hook, name, callback)
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][name] = callback
     end
-    function result:Unsubscribe(hook)
-        self.subscriptions[hook] = nil
+    function result:Unsubscribe(hook, name)
+        if self.subscriptions[hook] then self.subscriptions[hook][name] = nil end
     end
     function result:MoveToFront() self.movedToFront = true end
     setmetatable(result, {
@@ -179,22 +180,7 @@ package.loaded["src/core/wheel"] = { bind = function() end }
 package.loaded["src/fancy_button"] = {
     getSize = function(_, options) return options.width end,
 }
-local mouseCaptureOrigins = {}
-package.loaded["src/core/mouse"] = {
-    GetPosition = function(target, x, y)
-        if target and x ~= nil and y ~= nil then
-            local origin = mouseCaptureOrigins[target] or target
-            return { x = origin.x + x, y = origin.y + y }
-        end
-        return mousePosition
-    end,
-    BeginCapture = function(target)
-        mouseCaptureOrigins[target] = { x = target.x, y = target.y }
-    end,
-    EndCapture = function(target)
-        mouseCaptureOrigins[target] = nil
-    end,
-}
+Mouse = { GetPosition = function() return mousePosition end }
 package.loaded["src/simple_button"] = {
     new = function(parent, _, action, options) return simpleButton(parent, options, action) end,
 }
@@ -203,6 +189,9 @@ local contexts = {}
 package.loaded["src/tooltip"] = {
     getContext = function(parent) return contexts[parent] end,
     bind = function() end,
+    own = function() end,
+    releaseOwner = function() end,
+    destroyOwned = function() end,
 }
 package.loaded["src/window"] = {
     new = function(parent, options)
@@ -247,10 +236,10 @@ expect(standard:Open(), true, "a standard picker opens")
 expect(standard.alphaCanvas, nil, "the alpha slider is opt-in")
 
 mousePosition = { x = 1000, y = 1000 }
-standard.fieldHit.subscriptions[ui.Hook.ONCLICK](standard.fieldHit, 63, 63)
+standard.fieldHit.subscriptions[ui.Hook.ONCLICK].prettyui_control(standard.fieldHit, 63, 63)
 expect(standard.fieldMarkerVertical.x, 79, "the field marker uses the hook's component-local x coordinate")
 expect(standard.fieldMarkerHorizontal.y, 75, "the field marker uses the hook's component-local y coordinate")
-standard.fieldHit.subscriptions[ui.Hook.ONRELEASE](standard.fieldHit, 63, 63)
+standard.fieldHit.subscriptions[ui.Hook.ONRELEASE].prettyui_control(standard.fieldHit, 63, 63)
 
 local accepted
 local picker = ColourPicker.new(parent, {
@@ -270,14 +259,14 @@ expect(picker.alphaMarker.x, 79, "the alpha marker reflects the initial alpha")
 
 local contentX = picker.pickerWindow.root.x + picker.pickerWindow.content.x
 mousePosition = { x = contentX, y = 0 }
-picker.alphaHit.subscriptions[ui.Hook.ONCLICK](picker.alphaHit, 127, 12)
+picker.alphaHit.subscriptions[ui.Hook.ONCLICK].prettyui_control(picker.alphaHit, 127, 12)
 expect(picker.dragTarget, "alpha", "pressing the alpha bar begins an alpha drag")
 expect(picker.alphaHit.width, 128, "the hit area remains stable on the initial click")
-picker.alphaHit.subscriptions[ui.Hook.ONHOLD](picker.alphaHit, 127, 12)
+picker.alphaHit.subscriptions[ui.Hook.ONHOLD].prettyui_control(picker.alphaHit, 127, 12)
 expect(picker.alphaHit.width, 0, "the drag target expands across the picker")
 expect(picker.pendingColour, 0x336699FF, "the right edge selects full opacity")
 
-picker.alphaHit.subscriptions[ui.Hook.ONRELEASE](picker.alphaHit, 0, 12)
+picker.alphaHit.subscriptions[ui.Hook.ONRELEASE].prettyui_control(picker.alphaHit, 0, 12)
 expect(picker.dragTarget, nil, "releasing the alpha bar ends the drag")
 expect(picker.alphaHit.x, 16, "the alpha hit area returns to the bar")
 expect(picker.alphaHit.width, 128, "the alpha hit area restores its width")
@@ -421,12 +410,16 @@ local raw = ColourPicker.new(screen, {
 })
 local function beginValue(control)
     local root = control.valueField.root
-    root.subscriptions[ui.Hook.ONCLICK](root)
+    root.subscriptions[ui.Hook.ONCLICK].prettyui_control(root)
 end
 local function editValue(control, text, reason)
     local root = control.valueField.root
     root.content = text
-    root.subscriptions[ui.Hook.ONCONTENTCHANGED](root, reason or ui.InputFieldActionResult.CONTENT_CHANGE, text)
+    root.subscriptions[ui.Hook.ONCONTENTCHANGED].prettyui_control(
+        root,
+        reason or ui.InputFieldActionResult.CONTENT_CHANGE,
+        text
+    )
 end
 
 local function expectCaptionAligned(control)
@@ -458,9 +451,9 @@ expect(raw.valueField.root.containerSprite.rgba, 0, "the idle caption has no inp
 expect(raw.valueUnderline.hidden, true, "the idle caption has no underline")
 local caption = raw.valueField.root
 expectCaptionAligned(raw)
-caption.subscriptions[ui.Hook.ONMOUSEOVER]()
+caption.subscriptions[ui.Hook.ONMOUSEOVER].prettyui_control()
 expect(raw.valueUnderline.hidden, false, "hover underlines the editable caption")
-caption.subscriptions[ui.Hook.ONMOUSELEAVE]()
+caption.subscriptions[ui.Hook.ONMOUSELEAVE].prettyui_control()
 expect(raw.valueUnderline.hidden, true, "leaving hides the underline")
 beginValue(raw)
 expect(raw.valueEditing, true, "clicking the caption begins editing")
@@ -536,7 +529,7 @@ raw:SetValue(0x10203040, false)
 expect(raw.valueField:GetText(), "#10203040", "external changes resync the caption")
 expect(raw.preview.rgba, 0x10203040, "external changes resync the preview")
 expect(raw.valueEditing, false, "external changes end the previous edit")
-raw.valueField.root.subscriptions[ui.Hook.ONCONTENTCHANGED](
+raw.valueField.root.subscriptions[ui.Hook.ONCONTENTCHANGED].prettyui_control(
     raw.valueField.root,
     ui.InputFieldActionResult.CONTENT_CHANGE,
     "#FFFFFFFF"
@@ -545,11 +538,11 @@ expect(raw.pendingColour, 0x10203040, "late native notifications cannot restore 
 expect(raw.valueEditing, false, "late native notifications cannot reopen editing")
 beginValue(raw)
 editValue(raw, "")
-raw.hueHit.subscriptions[ui.Hook.ONCLICK](raw.hueHit, 12, 0)
+raw.hueHit.subscriptions[ui.Hook.ONCLICK].prettyui_control(raw.hueHit, 12, 0)
 expect(raw.valueEditing, false, "dragging the picker returns to caption mode")
 expect(raw.valueField:GetText(), string.format("#%08X", raw.pendingColour), "dragging keeps the caption synchronized")
 expect(raw.acceptButton.disabled, false, "dragging replaces incomplete value input")
-raw.hueHit.subscriptions[ui.Hook.ONRELEASE](raw.hueHit, 12, 0)
+raw.hueHit.subscriptions[ui.Hook.ONRELEASE].prettyui_control(raw.hueHit, 12, 0)
 raw:Close()
 raw:SetDisabled(true)
 expect(raw:Open(), false, "disabled swatches cannot open the picker")
@@ -569,9 +562,9 @@ expect(alphaValue.pendingHue, 0, "packed-value edits synchronize hue")
 expect(alphaValue.fieldMarkerVertical.x, 143, "packed-value edits synchronize value")
 expect(alphaValue.fieldMarkerHorizontal.y, 12, "packed-value edits synchronize saturation")
 expect(alphaValue.alphaMarker.x, 47, "packed-value edits synchronize the alpha marker")
-alphaValue.alphaHit.subscriptions[ui.Hook.ONCLICK](alphaValue.alphaHit, 127, 12)
+alphaValue.alphaHit.subscriptions[ui.Hook.ONCLICK].prettyui_control(alphaValue.alphaHit, 127, 12)
 expect(alphaValue.valueField:GetText(), "#FF0000FF", "the alpha slider updates the caption")
-alphaValue.alphaHit.subscriptions[ui.Hook.ONRELEASE](alphaValue.alphaHit, 127, 12)
+alphaValue.alphaHit.subscriptions[ui.Hook.ONRELEASE].prettyui_control(alphaValue.alphaHit, 127, 12)
 alphaValue:Destroy()
 
 local upperBound = ColourPicker.new(screen, { value = 0xFFFFFFFF })

@@ -7,7 +7,6 @@ local Scroll = require("src/core/scroll")
 local Sprites = require("src/core/sprites")
 local Tooltip = require("src/tooltip")
 local Wheel = require("src/core/wheel")
-local WorldMap = require("src/core/world_map")
 
 local Tabs = {}
 Tabs.__index = Tabs
@@ -256,18 +255,18 @@ function Tabs:_CreateTab(tab, x, options)
     tab.hit.clickthrough = false
     Wheel.bind(tab.hit, options)
 
-    tab.hit:Subscribe(ui.Hook.ONMOUSEOVER, function()
+    Components.subscribe(tab.hit, ui.Hook.ONMOUSEOVER, "prettyui_control", function()
         if tab.disabled then return false end
         tab.hovered = true
         self:_UpdateTab(tab)
         return true
     end)
-    tab.hit:Subscribe(ui.Hook.ONMOUSELEAVE, function()
+    Components.subscribe(tab.hit, ui.Hook.ONMOUSELEAVE, "prettyui_control", function()
         tab.hovered = false
         self:_UpdateTab(tab)
         return true
     end)
-    tab.hit:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(tab.hit, ui.Hook.ONCLICK, "prettyui_control", function()
         if tab.disabled then return false end
         self:SetActive(tab.index)
         return false
@@ -280,6 +279,7 @@ end
 
 local function configurePage(tabs, index, options)
     local page = setmetatable({}, TabPage)
+    tabs.pages[index] = page
     page.tabs = tabs
     page.index = index
     page.root = Components.newContent(tabs.content)
@@ -332,7 +332,6 @@ local function configurePage(tabs, index, options)
         local rootX, rootY = page._scroll:_AbsolutePosition()
         return rootX + (target.x or 0), rootY + (target.y or 0) - page._scroll.scrollY
     end, parentContext)
-    return page
 end
 
 local function buildTabs(parent, values, options)
@@ -357,6 +356,7 @@ local function buildTabs(parent, values, options)
 
     self.root = Components.newContent(parent, options)
     self.interfaceID = self.root.interfaceID
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(width, rootHeight, options.widthAnchor or 0, heightAnchor)
     self.root.clickthrough = true
@@ -391,7 +391,7 @@ local function buildTabs(parent, values, options)
     Wheel.bind(self.content, options)
 
     for index = 1, #self.tabs do
-        self.pages[index] = configurePage(self, index, options)
+        configurePage(self, index, options)
     end
 
     local initial = math.floor(options.activeIndex or 1)
@@ -514,26 +514,39 @@ function TabPage:RefreshLayout()
 end
 
 function TabPage:RefreshRowBackgrounds()
-    RowBackgrounds.clear(self.rowBackgrounds, self.interfaceID)
     self.rowBackgrounds = RowBackgrounds.apply(
         self.content,
         self._scroll.height,
         self,
         self.rowBackgroundColours,
-        self.rowBackgroundEdgeToEdge
+        self.rowBackgroundEdgeToEdge,
+        self.rowBackgrounds
     )
 end
 
 function Tabs:Destroy()
-    if self.root then Tooltip.unregisterContext(self.root) end
+    if self._destroying then return end
+    self._destroying = true
+    Tooltip.releaseOwner(self)
+    local problem
+    local function drain(callback, ...)
+        local ok, failure = Components.tryCleanup(callback, ...)
+        if not ok and problem == nil then problem = failure end
+    end
+    for _, page in ipairs(self.pages) do
+        page._destroyingManagedFlow = true
+        if page.content then drain(Tooltip.destroyOwned, page.content) end
+    end
+    if self.root then drain(Tooltip.destroyOwned, self.root) end
+    if self.root then drain(Tooltip.unregisterContext, self.root) end
     for _, tab in ipairs(self.tabs) do
         Tooltip.unbind(tab, "tooltipAttachment")
     end
     for _, page in ipairs(self.pages) do
         RowBackgrounds.clear(page.rowBackgrounds, page.interfaceID)
         page.rowBackgrounds = {}
-        if page.content then Tooltip.unregisterContext(page.content) end
-        Layout.destroyManaged(page)
+        if page.content then drain(Tooltip.unregisterContext, page.content) end
+        drain(Layout.destroyManaged, page)
         if page._scroll then
             page._scroll:Destroy()
             page._scroll = nil
@@ -543,10 +556,10 @@ function Tabs:Destroy()
     self.tabs = {}
     Tooltip.unbind(self)
     if self.root then
-        WorldMap.untrack(self.root)
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
     end
+    if problem ~= nil then error(problem, 0) end
 end
 
 -- A page is a normal single-surface content host, including nested panels and tabs.

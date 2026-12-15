@@ -73,7 +73,11 @@ local function component(parent, categoryID, dynamicID, kind)
             if not child.destroyed and callback(child, not child.hidden) then return end
         end
     end
-    function result:Subscribe(hook, callback) self.hooks[hook] = callback end
+    function result:Subscribe(hook, name, callback)
+        self.hooks[hook] = self.hooks[hook] or {}
+        self.hooks[hook][name] = callback
+    end
+    function result:Unsubscribe(hook, name) self.hooks[hook][name] = nil end
     function result:Destroy()
         if self.destroyed then return end
         for _, child in ipairs(self.children) do
@@ -154,7 +158,7 @@ prettyui.WithCategoryBatch(content, function(buildGroup)
                 new(ui.Text, row)
             end
             local button = new(ui.Button, row)
-            button:Subscribe(ui.Hook.ONCLICK, function() clicks[#clicks + 1] = index end)
+            button:Subscribe(ui.Hook.ONCLICK, "consumer", function() clicks[#clicks + 1] = index end)
             return row
         end)
     end
@@ -162,8 +166,8 @@ end)
 expect(rows[1].categoryID > 0, true, "reserved groups use nonzero categories")
 expect(rows[40].categoryID > rows[1].categoryID, true, "groups cross category boundaries")
 assert(#rows * 6 > 4096, "built groups exceed category-zero capacity")
-rows[1].children[5].hooks[ui.Hook.ONCLICK]()
-rows[720].children[5].hooks[ui.Hook.ONCLICK]()
+rows[1].children[5].hooks[ui.Hook.ONCLICK].consumer()
+rows[720].children[5].hooks[ui.Hook.ONCLICK].consumer()
 expect(clicks[1], 1, "first row clickable")
 expect(clicks[2], 720, "last row clickable")
 

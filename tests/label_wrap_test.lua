@@ -44,8 +44,11 @@ local function component(parent, categoryID, dynamicID)
     function value:SetScrollPos(x, y)
         self.scrollX, self.scrollY = x, y
     end
-    function value:Subscribe(hook, name, callback) self.subscriptions[hook] = callback or name end
-    function value:Unsubscribe(hook) self.subscriptions[hook] = nil end
+    function value:Subscribe(hook, name, callback)
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][name] = callback
+    end
+    function value:Unsubscribe(hook, name) self.subscriptions[hook][name] = nil end
     value.MoveToFront = function() end
     value.MoveToBack = function() end
     function value:Destroy() self.destroyed = true end
@@ -62,8 +65,11 @@ local function resizeParent(parent, width, ...)
         view:Refresh()
     end
     for _, value in ipairs(created) do
-        local onResize = value.subscriptions.ONRESIZE
-        if onResize and not value.destroyed then onResize() end
+        if not value.destroyed then
+            for _, onResize in pairs(value.subscriptions.ONRESIZE or {}) do
+                onResize(value)
+            end
+        end
     end
 end
 

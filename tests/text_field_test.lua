@@ -26,10 +26,12 @@ local function inputField(parent, categoryID, dynamicID)
         self.maxLength = maxLength
     end
 
-    function result:Subscribe(hook, callback)
+    function result:Subscribe(hook, name, callback)
         self.subscriptions = self.subscriptions or {}
-        self.subscriptions[hook] = callback
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][name] = callback
     end
+    function result:Unsubscribe(hook, name) self.subscriptions[hook][name] = nil end
 
     function result:Destroy()
         self.destroyed = true
@@ -88,6 +90,9 @@ package.loaded["src/tooltip"] = {
     bind = function() end,
     unbind = function() end,
     set = function() end,
+    own = function() end,
+    releaseOwner = function() end,
+    destroyOwned = function() end,
 }
 package.loaded["src/core/wheel"] = {
     bind = function() end,

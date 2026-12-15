@@ -1,6 +1,7 @@
 local Window = require("src/window")
 local FancyButton = require("src/fancy_button")
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 
 local Dialog = {}
 Dialog.__index = Dialog
@@ -13,8 +14,8 @@ local ACTION_Y = -35
 local DIM_ALPHA = 0.4
 local WINDOW_BORDER = 8
 
-local stacks = {}
-local chrome = {}
+local records = {}
+local activeRecords = {}
 
 local function resolve(options)
     options = options or {}
@@ -32,38 +33,46 @@ local function resolve(options)
     }
 end
 
-local function stackOf(parent)
-    local stack = stacks[parent]
-    if stack == nil then
-        stack = {}
-        stacks[parent] = stack
-    end
-    return stack
+local function recordOf(parent, create)
+    if parent == nil then return nil end
+    local key = Lifetime.cachedKey(parent)
+    if not key then key = Lifetime.key(parent) end
+    local record = records[key]
+    if record and record.token == Lifetime.scope(parent) then return record end
+    if not create then return nil end
+
+    local token = Lifetime.scope(parent)
+    record = {
+        key = key,
+        parent = parent,
+        interfaceID = token.interfaceID,
+        token = token,
+        stack = {},
+    }
+    records[key] = record
+    activeRecords[record] = true
+    return record
 end
 
 function Dialog.depth(parent)
-    local stack = stacks[parent]
-    if stack == nil then return 0 end
-    return #stack
+    local record = recordOf(parent, false)
+    return record and #record.stack or 0
 end
 
-local function destroyLayer(layer)
-    if layer == nil then return end
-    layer:Destroy()
-end
-
-local function destroyChrome(parent)
-    local existing = chrome[parent]
+local function destroyChrome(record)
+    local existing = record.chrome
     if existing == nil then return end
-    chrome[parent] = nil
-    destroyLayer(existing.blocker)
-    destroyLayer(existing.dim)
+    record.chrome = nil
+    Components.destroy(existing.blocker, record.interfaceID)
+    Components.destroy(existing.dim, record.interfaceID)
 end
 
-local function ensureChrome(parent, firstFrame)
-    local existing = chrome[parent]
+local function ensureChrome(record, firstFrame)
+    local existing = record.chrome
     if existing ~= nil then return existing.dim, existing.blocker end
 
+    local parent = Lifetime.available(record.token)
+    if parent == nil then return nil, nil end
     local dim = Components.new(ui.Layer, parent, {
         _categoryPolicy = Components.policyOf(firstFrame.window.root),
     })
@@ -92,7 +101,7 @@ local function ensureChrome(parent, firstFrame)
     hit:SetSize(0, 0, 1.0, 1.0)
     hit.colour = Vector4.new(0, 0, 0, 0)
 
-    chrome[parent] = { dim = dim, blocker = blocker }
+    record.chrome = { dim = dim, blocker = blocker }
     return dim, blocker
 end
 
@@ -105,11 +114,18 @@ local function raise(component)
     component:MoveToFront()
 end
 
-local function syncChrome(parent)
-    local stack = stacks[parent]
-    if stack == nil or #stack == 0 then
-        stacks[parent] = nil
-        destroyChrome(parent)
+local function syncChrome(record)
+    local stack = record.stack
+    if #stack == 0 then
+        destroyChrome(record)
+        if records[record.key] == record then records[record.key] = nil end
+        activeRecords[record] = nil
+        record.parent, record.token = nil, nil
+        return
+    end
+
+    if Lifetime.available(record.token) == nil then
+        destroyChrome(record)
         return
     end
 
@@ -124,9 +140,9 @@ local function syncChrome(parent)
     local top = stack[#stack]
     local dim, blocker
     if firstModal then
-        dim, blocker = ensureChrome(parent, firstModal)
+        dim, blocker = ensureChrome(record, firstModal)
     else
-        destroyChrome(parent)
+        destroyChrome(record)
     end
 
     raise(dim)
@@ -141,40 +157,46 @@ local function pop(frame, skipDestroy)
     if frame.closed then return end
     frame.closed = true
 
-    local parent = frame.parent
-    local stack = stacks[parent]
-    if stack ~= nil then
-        for index = #stack, 1, -1 do
-            if stack[index] == frame then
-                table.remove(stack, index)
-                break
-            end
+    local record = frame.record
+    local stack = record.stack
+    for index = #stack, 1, -1 do
+        if stack[index] == frame then
+            table.remove(stack, index)
+            break
         end
     end
 
+    local ok, failure = true, nil
     if not skipDestroy and frame.window ~= nil then
         frame.window.onClose = nil
-        frame.window:Destroy()
+        ok, failure = pcall(frame.window.Destroy, frame.window)
     end
-    syncChrome(parent)
+    local synced, syncFailure = pcall(syncChrome, record)
+    if not ok then error(failure, 0) end
+    if not synced then error(syncFailure, 0) end
+end
+
+local function dismissRecord(record)
+    local stack, first = record.stack, nil
+    while #stack > 0 do
+        local ok, failure = pcall(pop, stack[#stack], false)
+        if not ok and first == nil then first = failure end
+    end
+    if first ~= nil then error(first, 0) end
 end
 
 function Dialog.dismissAll(parent)
-    if parent == nil then return end
-    local stack = stacks[parent]
-    if stack == nil then return end
-    while #stack > 0 do
-        pop(stack[#stack], false)
-    end
+    local record = recordOf(parent, false)
+    if record then dismissRecord(record) end
 end
 
 function Dialog.Shutdown()
-    local parents = {}
-    for parent in pairs(stacks) do
-        parents[#parents + 1] = parent
+    local pending = {}
+    for record in pairs(activeRecords) do
+        pending[#pending + 1] = record
     end
-    for _, parent in ipairs(parents) do
-        Dialog.dismissAll(parent)
+    for _, record in ipairs(pending) do
+        dismissRecord(record)
     end
 end
 
@@ -234,7 +256,6 @@ function Dialog.new(parent, options)
     options = resolve(options)
 
     local self = setmetatable({
-        parent = parent,
         window = nil,
         options = options,
         closed = false,
@@ -267,17 +288,24 @@ function Dialog.new(parent, options)
     self.window = window
     local innerDestroy = window.Destroy
     function window.Destroy(windowSelf)
-        pop(self, true)
-        innerDestroy(windowSelf)
+        local popped, failure = pcall(pop, self, true)
+        local destroyed, destroyFailure = pcall(innerDestroy, windowSelf)
+        if not popped then error(failure, 0) end
+        if not destroyed then error(destroyFailure, 0) end
     end
 
-    local stack = stackOf(parent)
-    stack[#stack + 1] = self
-    if options.content ~= nil then
-        options.content(window)
+    local record = recordOf(parent, true)
+    self.record = record
+    record.stack[#record.stack + 1] = self
+    local built, failure = pcall(function()
+        if options.content ~= nil then options.content(window) end
+        mountActions(window, self, options.actions)
+        syncChrome(record)
+    end)
+    if not built then
+        pcall(window.Destroy, window)
+        error(failure, 0)
     end
-    mountActions(window, self, options.actions)
-    syncChrome(parent)
     return self
 end
 

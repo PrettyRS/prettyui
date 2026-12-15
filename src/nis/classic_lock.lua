@@ -1,4 +1,5 @@
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local NativeInterfaceSettings = require("src/core/native_interface_settings")
 local Settings = require("src/settings")
 local SpriteButton = require("src/sprite_button")
@@ -13,7 +14,7 @@ local RIGHT_MARGIN = 22
 local TOP = 223
 
 local function loaded(panel)
-    return panel and not panel._destroyed and panel.root and ui.Interfaces:GetInterface(panel.interfaceID) ~= nil
+    return panel and not panel._destroyed and panel.root and Lifetime.available(Lifetime.scope(panel.root)) ~= nil
 end
 
 local function activeOwner()

@@ -3,6 +3,7 @@ local NisTabs = require("src/nis/tabs")
 local Persistence = require("src/nis/persistence")
 local NativeInterfaceSettings = require("src/core/native_interface_settings")
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local sameComponent = Components.sameComponent
 local WorldMap = require("src/core/world_map")
 local NisGroup = {}
@@ -15,7 +16,10 @@ local pendingModePanels = setmetatable({}, { __mode = "k" })
 local modeRestoreListening = false
 
 local function loaded(panel)
-    return panel and not panel._destroyed and panel.root ~= nil and ui.Interfaces:GetInterface(panel.interfaceID) ~= nil
+    return panel
+        and not panel._destroyed
+        and panel.root ~= nil
+        and Lifetime.available(Lifetime.scope(panel.root)) ~= nil
 end
 
 local function visible(panel, allowLocked)

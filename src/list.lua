@@ -5,7 +5,6 @@ local Palette = require("src/core/control_palette")
 local Sprites = require("src/core/sprites")
 local Tooltip = require("src/tooltip")
 local clamp = require("src/core/math").clamp
-local WorldMap = require("src/core/world_map")
 
 local List = {}
 List.__index = List
@@ -113,6 +112,7 @@ local function buildList(parent, options)
 
     self.interfaceID = parent.interfaceID
     self.root = Components.newContent(parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(
         options.width or DEFAULT_WIDTH,
@@ -173,15 +173,15 @@ local function buildList(parent, options)
     self.thumbBottom = sprite(self.thumb, Sprites.SCROLL_THUMB_BOTTOM)
     self:_SetScrollbarHidden(true)
 
-    self.upArrow:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(self.upArrow, ui.Hook.ONCLICK, "prettyui_control", function()
         self:SetScrollPosition(self.scrollY - self.entryHeight)
         return false
     end)
-    self.downArrow:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(self.downArrow, ui.Hook.ONCLICK, "prettyui_control", function()
         self:SetScrollPosition(self.scrollY + self.entryHeight)
         return false
     end)
-    self.track:Subscribe(ui.Hook.ONCLICK, function(_, _, clickY)
+    Components.subscribe(self.track, ui.Hook.ONCLICK, "prettyui_control", function(_, _, clickY)
         local maxScroll = math.max(0, self.contentHeight - self:_ViewportHeight())
         local travel = self.track.height - self.thumbHeight
         if maxScroll > 0 and travel > 0 then
@@ -191,12 +191,12 @@ local function buildList(parent, options)
     end)
 
     local dragStart = nil
-    self.thumb:Subscribe(ui.Hook.ONCLICK, function(component, x, y)
+    Components.subscribe(self.thumb, ui.Hook.ONCLICK, "prettyui_control", function(component, x, y)
         local mouse = InterfaceMouse.GetPosition(component, x, y)
         if mouse then dragStart = { mouseY = mouse.y, scrollY = self.scrollY } end
         return false
     end)
-    self.thumb:Subscribe(ui.Hook.ONHOLD, function(component, x, y)
+    Components.subscribe(self.thumb, ui.Hook.ONHOLD, "prettyui_control", function(component, x, y)
         local mouse = InterfaceMouse.GetPosition(component, x, y)
         local maxScroll = math.max(0, self.contentHeight - self:_ViewportHeight())
         local travel = self.track.height - self.thumbHeight
@@ -205,7 +205,7 @@ local function buildList(parent, options)
         end
         return false
     end)
-    self.thumb:Subscribe(ui.Hook.ONRELEASE, function()
+    Components.subscribe(self.thumb, ui.Hook.ONRELEASE, "prettyui_control", function()
         dragStart = nil
         return false
     end)
@@ -213,14 +213,16 @@ local function buildList(parent, options)
     local function onListWheel(component, delta)
         return self:_OnScrollWheel(component, delta)
     end
-    self.upArrow:Subscribe(ui.Hook.ONSCROLLWHEEL, onListWheel)
-    self.downArrow:Subscribe(ui.Hook.ONSCROLLWHEEL, onListWheel)
-    self.track:Subscribe(ui.Hook.ONSCROLLWHEEL, onListWheel)
-    self.thumb:Subscribe(ui.Hook.ONSCROLLWHEEL, onListWheel)
-    self.viewport:Subscribe(ui.Hook.ONSCROLLWHEEL, onListWheel)
+    Components.subscribe(self.upArrow, ui.Hook.ONSCROLLWHEEL, "prettyui_control", onListWheel)
+    Components.subscribe(self.downArrow, ui.Hook.ONSCROLLWHEEL, "prettyui_control", onListWheel)
+    Components.subscribe(self.track, ui.Hook.ONSCROLLWHEEL, "prettyui_control", onListWheel)
+    Components.subscribe(self.thumb, ui.Hook.ONSCROLLWHEEL, "prettyui_control", onListWheel)
+    Components.subscribe(self.viewport, ui.Hook.ONSCROLLWHEEL, "prettyui_control", onListWheel)
 
-    self.root:Subscribe(
+    Components.subscribe(
+        self.root,
         ui.Hook.ONSCROLLWHEEL,
+        "prettyui_control",
         function(component, delta)
             return self:_OnScrollWheel(component, delta)
         end
@@ -391,8 +393,10 @@ local function buildRows(self)
             visibleIndex = visibleIndex + 1
 
             local rowBackground = rectangle(row, rowBackgroundColour(self, entry, false))
-            rowBackground:Subscribe(
+            Components.subscribe(
+                rowBackground,
                 ui.Hook.ONSCROLLWHEEL,
+                "prettyui_control",
                 function(component, delta)
                     return self:_OnScrollWheel(component, delta)
                 end
@@ -405,8 +409,10 @@ local function buildRows(self)
                 icon:SetSize(iconSize, iconSize)
                 icon.spriteID = entry.icon
                 icon.clickthrough = true
-                icon:Subscribe(
+                Components.subscribe(
+                    icon,
                     ui.Hook.ONSCROLLWHEEL,
+                    "prettyui_control",
                     function(component, delta)
                         return self:_OnScrollWheel(component, delta)
                     end
@@ -424,8 +430,10 @@ local function buildRows(self)
             label.maxLines = 1
             label.alignVertical = ui.AlignMode.CENTRE
             label.clickthrough = true
-            label:Subscribe(
+            Components.subscribe(
+                label,
                 ui.Hook.ONSCROLLWHEEL,
+                "prettyui_control",
                 function(component, delta)
                     return self:_OnScrollWheel(component, delta)
                 end
@@ -434,23 +442,25 @@ local function buildRows(self)
             -- later labels at category boundaries. Keep row artwork behind
             -- its text and icon regardless of allocated category IDs.
             rowBackground:MoveToBack()
-            row:Subscribe(
+            Components.subscribe(
+                row,
                 ui.Hook.ONSCROLLWHEEL,
+                "prettyui_control",
                 function(component, delta)
                     return self:_OnScrollWheel(component, delta)
                 end
             )
 
             if not self.disabled and entry.enabled then
-                row:Subscribe(ui.Hook.ONMOUSEOVER, function()
+                Components.subscribe(row, ui.Hook.ONMOUSEOVER, "prettyui_control", function()
                     rowBackground.rgba = rowBackgroundColour(self, entry, true)
                     return true
                 end)
-                row:Subscribe(ui.Hook.ONMOUSELEAVE, function()
+                Components.subscribe(row, ui.Hook.ONMOUSELEAVE, "prettyui_control", function()
                     rowBackground.rgba = rowBackgroundColour(self, entry, false)
                     return true
                 end)
-                row:Subscribe(ui.Hook.ONCLICK, function()
+                Components.subscribe(row, ui.Hook.ONCLICK, "prettyui_control", function()
                     local selected = self.maxSelected > 1 and not entry.selected or true
                     local succeeded = self:_Select(entry, selected, true)
                     if succeeded and self._onEntryClick then
@@ -471,7 +481,7 @@ function List:_RebuildRows()
     -- Stays set if the build fails, so a batch that changes nothing still remounts.
     self._rowsStale = true
     for _, row in ipairs(self.rows) do
-        row.root:Destroy()
+        Components.destroy(row.root, self.interfaceID)
     end
     self.rows = {}
 
@@ -636,10 +646,10 @@ function List:SetTooltip(value)
 end
 
 function List:Destroy()
+    Tooltip.releaseOwner(self)
     Tooltip.unbind(self)
     if self.root then
-        WorldMap.untrack(self.root)
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
     end
     self.rows = {}

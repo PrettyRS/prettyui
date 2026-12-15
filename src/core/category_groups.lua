@@ -1,4 +1,5 @@
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local CategoryGroups = {}
 
 local IDS_PER_CATEGORY = 235
@@ -76,6 +77,7 @@ function CategoryGroups.withBatch(parent, callback)
                     error("PrettyUI: reserved category ID became occupied", 2)
                 end
                 local component = nativeType.new(actualParent, categoryID, dynamicID)
+                Lifetime.register(component, nil, actualParent)
                 Components.setPolicy(component, "auto")
                 created[#created + 1] = component
                 return component
@@ -84,9 +86,7 @@ function CategoryGroups.withBatch(parent, callback)
             Components.release(token)
             if not built or #created ~= count then
                 for index = #created, 1, -1 do
-                    if created[index].Destroy then
-                        pcall(created[index].Destroy, created[index])
-                    end
+                    pcall(Components.destroy, created[index])
                 end
                 -- The caller may catch this builder error and continue the
                 -- batch. Discard reservations observed by managed allocation

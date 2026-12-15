@@ -28,7 +28,11 @@ local function component(parent, categoryID, dynamicID)
     function result:SetScrollPos(x, y)
         self.scrollX, self.scrollY = x, y
     end
-    function result:Subscribe(hook, callback) self.hooks[hook] = callback end
+    function result:Subscribe(hook, name, callback)
+        self.hooks[hook] = self.hooks[hook] or {}
+        self.hooks[hook][name] = callback
+    end
+    function result:Unsubscribe(hook, name) self.hooks[hook][name] = nil end
     function result:MoveToFront() self.movedToFront = true end
     function result:MoveToBack() self.movedToFront = false end
     function result:Destroy()
@@ -148,6 +152,9 @@ package.loaded["src/tooltip"] = {
     bind = function() end,
     set = function() return true end,
     unbind = function() end,
+    own = function() end,
+    releaseOwner = function() end,
+    destroyOwned = function() end,
 }
 package.loaded["src/ordered_combo_box"] = nil
 
@@ -177,7 +184,11 @@ expect(combo.input.stylesheetID, id.StyleSheet.INPUT_DEFAULT, "header input uses
 combo:_Open()
 expect(combo.open, true, "opening shows custom dropdown")
 expect(combo.dropdown.root.hidden, false, "open dropdown is visible")
-combo.input.hooks[ui.Hook.ONCONTENTCHANGED](combo.input, ui.InputFieldActionResult.CONTENT_CHANGE, "alp")
+combo.input.hooks[ui.Hook.ONCONTENTCHANGED].prettyui_control(
+    combo.input,
+    ui.InputFieldActionResult.CONTENT_CHANGE,
+    "alp"
+)
 expect(combo.dropdown.entries[30].visible, true, "filter keeps matching entry")
 expect(combo.dropdown.entries[20].visible, false, "filter hides non-matching entry")
 
@@ -187,7 +198,11 @@ expect(combo:GetSelectedLabel(), "Alpha", "row click restores clean label")
 expect(combo.open, false, "row click closes dropdown")
 expect(changes[1][1], 30, "row click reports selected ID")
 expect(changes[1][2], "Alpha", "row click reports selected label")
-combo.input.hooks[ui.Hook.ONCONTENTCHANGED](combo.input, ui.InputFieldActionResult.CONTENT_CHANGE, "Alpha")
+combo.input.hooks[ui.Hook.ONCONTENTCHANGED].prettyui_control(
+    combo.input,
+    ui.InputFieldActionResult.CONTENT_CHANGE,
+    "Alpha"
+)
 expect(combo.open, false, "programmatic selected-label event does not reopen dropdown")
 expect(#combo._pendingInputContents, 0, "acknowledgement clears skipped intermediate values")
 
@@ -364,7 +379,7 @@ local autoCombo = RealCombo.new(autoOwner, {
 expect(autoCombo.dropdown.root.parent, autoOverlay, "dropdown mounts on the detached overlay")
 expect(autoCombo.dropdown.rows[1].root.categoryID, 0, "dropdown rows support raw extensions")
 expect(ui.Layer.new(autoCombo.dropdown.rows[1].root).categoryID, 0, "raw dropdown row extensions inherit category zero")
-autoCombo.dropdown.rows[1].root.hooks[ui.Hook.ONCLICK]()
+autoCombo.dropdown.rows[1].root.hooks[ui.Hook.ONCLICK].prettyui_control()
 expect(autoCombo:GetSelectedID(), 1, "real dropdown row remains selectable")
 autoCombo:Destroy()
 
@@ -398,7 +413,7 @@ end
 local largeCombo = RealCombo.new(ui.Layer.new(host), { overlayParent = autoOverlay, entries = worlds })
 local function typeFilter(content)
     constructed = 0
-    local onContentChanged = largeCombo.input.hooks[ui.Hook.ONCONTENTCHANGED]
+    local onContentChanged = largeCombo.input.hooks[ui.Hook.ONCONTENTCHANGED].prettyui_control
     onContentChanged(largeCombo.input, ui.InputFieldActionResult.CONTENT_CHANGE, content)
 end
 constructed = 0

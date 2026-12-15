@@ -1,5 +1,6 @@
 -- Observes client-owned tab dragging without taking over native input or ordering.
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local Sprites = require("src/core/sprites")
 local Tooltip = require("src/tooltip")
 local InterfaceMouse = require("src/core/mouse")
@@ -332,7 +333,7 @@ function NativeSort.new(Host, View, warn)
     end
 
     local function hideSortPanel(group, panel)
-        if not panel.root or not ui.Interfaces:GetInterface(panel.interfaceID) then return end
+        if not panel.root or not Lifetime.available(Lifetime.scope(panel.root)) then return end
         if not panel.root.hidden or panel.root.enabled ~= false then
             cancelScrollCapture(panel._scroll)
             Components.setHidden(panel.root, true)
@@ -664,27 +665,32 @@ function NativeSort.new(Host, View, warn)
     }
 
     local function subscribeHook(group, hook, kind, callback)
-        hook.component:Subscribe(kind, group.hookID, callback)
-        hook.subscribed[kind] = true
+        hook.subscribed[kind] = true -- also release a registration when native Subscribe fails after applying it
+        Components.subscribe(hook.component, kind, group.hookID, callback)
     end
 
     local function unsubscribeHook(group, hook, kind)
         if not hook.subscribed[kind] then return end
-        hook.component:Unsubscribe(kind, group.hookID)
         hook.subscribed[kind] = nil
+        Components.unsubscribe(hook.component, kind, group.hookID)
     end
 
     local function restoreDragRendering(hook)
         if not hook.overlayRendering then return end
-        local config = hook.component.dragConfig
-        if config.renderBehaviour == ui.DragRenderBehaviour.OPAQUE_OVERLAY then
-            config.renderBehaviour = ui.DragRenderBehaviour.OPAQUE
+        local current = Lifetime.available(hook.scope)
+        if current then
+            local config = current.dragConfig
+            if config.renderBehaviour == ui.DragRenderBehaviour.OPAQUE_OVERLAY then
+                config.renderBehaviour = ui.DragRenderBehaviour.OPAQUE
+            end
         end
         hook.overlayRendering = nil
     end
 
     local function overlayDragRendering(hook)
-        local config = hook.component.dragConfig
+        local current = Lifetime.available(hook.scope)
+        if not current then return end
+        local config = current.dragConfig
         -- Preserve native invisible and translucent drag modes.
         if config.renderBehaviour == ui.DragRenderBehaviour.OPAQUE then
             hook.overlayRendering = true
@@ -795,7 +801,7 @@ function NativeSort.new(Host, View, warn)
                 end
             end
         end
-        hook = { component = nativeComponent, key = key, subscribed = {} }
+        hook = { component = nativeComponent, scope = Lifetime.scope(nativeComponent), key = key, subscribed = {} }
         group.hookKeys[key] = hook
         group.hooks[#group.hooks + 1] = hook -- before partially successful Subscribe
         observeHost(group, hook, not editingLocked(group))

@@ -91,7 +91,7 @@ local function bindWrapping(owner, label, options, isTitle)
         Layout.resize(owner, label, height)
         return true
     end
-    label:Subscribe(ui.Hook.ONRESIZE, "prettyui_text_wrap", refresh)
+    Components.subscribe(label, ui.Hook.ONRESIZE, "prettyui_text_wrap", refresh)
     refresh()
     return refresh
 end

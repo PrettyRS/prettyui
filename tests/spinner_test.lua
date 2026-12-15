@@ -25,7 +25,13 @@ Event = {
         Unsubscribe = function(name) subscribers[name] = nil end,
     },
 }
-package.loaded["src/tooltip"] = { bind = function() end, unbind = function() end }
+package.loaded["src/tooltip"] = {
+    bind = function() end,
+    unbind = function() end,
+    own = function() end,
+    releaseOwner = function() end,
+    destroyOwned = function() end,
+}
 package.loaded["src/core/wheel"] = { bind = function() end }
 
 local function advance(updates)

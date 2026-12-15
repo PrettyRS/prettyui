@@ -26,6 +26,7 @@ function Spinner.new(parent, options)
 
     self.interfaceID = parent.interfaceID
     self.root = Components.new(ui.Layer, parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(options.width or options.size or DEFAULT_SIZE, options.height or options.size or DEFAULT_SIZE)
     self.root.clickthrough = true
@@ -83,9 +84,10 @@ end
 
 function Spinner:Destroy()
     self:Stop()
+    Tooltip.releaseOwner(self)
     Tooltip.unbind(self)
     if self.root then
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
         self.backdrop = nil
         self.rotating = nil

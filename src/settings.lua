@@ -1,3 +1,4 @@
+local Components = require("src/core/components")
 local Settings = {}
 
 local GENERAL_OPTIONS = { "allowClassicMovement", "respectInterfaceLock", "showClassicLockButton" }
@@ -78,7 +79,7 @@ function Settings.mount(event)
         heightAnchor = 1,
     })
     settingsView = host
-    host.root:Subscribe(ui.Hook.ONRESIZE, "prettyui_settings", function() host:Refresh() end)
+    Components.subscribe(host.root, ui.Hook.ONRESIZE, "prettyui_settings", function() host:Refresh() end)
     host:AddTitle({ text = "PrettyUI settings", font = id.Font.CINZEL_18PT_BOLD, rowBackground = false })
     local general = "General"
     addSection(host, general, "These options apply to all PrettyUI windows and panels.")

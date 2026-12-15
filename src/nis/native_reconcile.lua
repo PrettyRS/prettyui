@@ -63,6 +63,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         host.nativeSlides = {}
         if host.grouped then TabLayout.track(host.tabs, host.nativeLayout) end
         host.chrome = chrome or Components.new(ui.Layer, group.area, { _categoryPolicy = "auto" })
+        host.chromeInterfaceID = group.area.interfaceID
         if not chrome then
             host.chrome.clickthrough, host.chrome.enabled = true, false
             Components.setHidden(host.chrome, true)
@@ -612,7 +613,8 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
             if not group.frames[host.key] then byFrame[host.key] = nil end
             nativeTabs[host.key] = host.nativeTab
             for _, key in ipairs({ "tabBuffer", "seam", "divider" }) do
-                if host[key] and live(group) then host[key]:Destroy() end
+                Components.destroy(host[key], key == "seam" and host.owner or host.chromeInterfaceID)
+                host[key] = nil
             end
         end
         return savedFlags, oldTabs, oldOverflows, nativeTabs
@@ -641,7 +643,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
     local function rebuildMemberTab(group, panel, host, tabs)
         local tab = tabs[host.key]
         if tab then
-            if tab.visual and live(group) then tab.visual:Destroy() end
+            Components.destroy(tab.visual, tab.frameID)
             makeVisual(tab, host, panel.tabIcon or art.defaultIcon)
             tabs[host.key] = nil
         else
@@ -665,7 +667,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         for _, host in ipairs(hosts) do
             local tab = nativeTabs[host.key]
             if tab and not group.grouped then
-                if tab.visual and live(group) then tab.visual:Destroy() end
+                Components.destroy(tab.visual, tab.frameID)
                 makeVisual(tab, host, host.nativeIcon)
                 host.nativeTab = tab
                 nativeTabs[host.key] = nil
@@ -775,7 +777,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
             view:Destroy()
         end
         for _, oldHost in pairs(previous) do
-            if oldHost.chrome and live(group) then oldHost.chrome:Destroy() end
+            Components.destroy(oldHost.chrome, oldHost.chromeInterfaceID)
         end
         restoreActiveAfterRebuild(group, hosts, active)
         -- Native drop scripts may raise their frame after Logic. Present the new
@@ -982,7 +984,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
             end
             if host.seam then
                 attempt(function()
-                    if live(group) then host.seam:Destroy() end
+                    Components.destroy(host.seam, host.owner)
                     host.seam = nil
                 end)
             end
@@ -996,7 +998,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
                 local owned = host[key]
                 if owned then
                     attempt(function()
-                        if live(group) then owned:Destroy() end
+                        Components.destroy(owned, key == "seam" and host.owner or host.chromeInterfaceID)
                         host[key] = nil
                     end)
                 end

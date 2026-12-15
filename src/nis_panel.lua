@@ -1,4 +1,5 @@
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local PanelSurface = require("src/core/panel_surface")
 local Sprites = require("src/core/sprites")
 local ContentMethods = require("src/core/content_methods")
@@ -51,7 +52,7 @@ local function dimension(value, fallback, minimum, maximum)
 end
 
 local function loaded(self)
-    return self.root ~= nil and ui.Interfaces:GetInterface(self.interfaceID) ~= nil
+    return self.root ~= nil and Lifetime.available(Lifetime.scope(self.root)) ~= nil
 end
 
 local function validToggleButton(button)
@@ -134,7 +135,10 @@ function NisPanel:Subscribe(event, callback)
     nextSubscriptionID = nextSubscriptionID + 1
     local key = "prettyui_nis_panel_content_" .. nextSubscriptionID
     event.Subscribe(key, callback)
-    self:OnCleanup(function() event.Unsubscribe(key) end)
+    self:OnCleanup(function()
+        local _ = _ENV
+        event.Unsubscribe(key)
+    end)
 end
 
 -- Only the shell and tab inputs survive deactivation. Consumer controls belong
@@ -143,7 +147,7 @@ function NisPanel:_ReleaseContent()
     if self._scroll == nil or self._releasingContent then return end
     self._releasingContent = true
     local scroll, content = self._scroll, self.content
-    local contentHost, contentHostInterfaceID = self._contentHost, self._contentHostInterfaceID
+    local contentHost = self._contentHost
     local contentInterfaceID = self._contentInterfaceID
     local cleanup = self._contentCleanup
     local cleanups = self._contentCleanups
@@ -151,7 +155,7 @@ function NisPanel:_ReleaseContent()
     self._contentCleanups = nil
     local problem
     local function release(callback, ...)
-        local ok, failure = pcall(callback, ...)
+        local ok, failure = Components.tryCleanup(callback, ...)
         if not ok and problem == nil then problem = failure end
     end
     if cleanup then release(cleanup) end
@@ -160,6 +164,8 @@ function NisPanel:_ReleaseContent()
             release(cleanups[index])
         end
     end
+    self._destroyingManagedFlow = true
+    if content then release(Tooltip.destroyOwned, content) end
     self.scrollY = scroll.scrollY
     self.scrollable = scroll.scrollable
     self.scrollStep = scroll.scrollStep
@@ -172,12 +178,13 @@ function NisPanel:_ReleaseContent()
     release(scroll.Destroy, scroll)
     self._scroll = nil
     self.viewport, self.content = nil, nil
-    self._contentHost, self._contentHostInterfaceID, self._contentInterfaceID = nil, nil, nil
+    self._contentHost, self._contentInterfaceID = nil, nil
     self._onScrollWheel = self._contentWheelHandler
     self.scrollbarVisible = false
     self._flowLayout = nil
+    self._destroyingManagedFlow = nil
     self._releasingContent = nil
-    if contentHost and ui.Interfaces:GetInterface(contentHostInterfaceID) ~= nil then
+    if contentHost and Lifetime.available(Lifetime.scope(contentHost)) then
         release(Components.refresh, contentHost)
     end
     if problem ~= nil then error(problem, 0) end
@@ -187,9 +194,7 @@ local function discardBuildingOverlay(self, component)
     local overlay = self.overlays[component]
     if not overlay then return end
     self.overlays[component] = nil
-    if ui.Interfaces:GetInterface(overlay.interfaceID) ~= nil then
-        pcall(component.Destroy, component)
-    end
+    pcall(Components.destroy, component, overlay.interfaceID)
 end
 
 function NisPanel:_SyncContent(visible)
@@ -215,7 +220,7 @@ function NisPanel:_SyncContent(visible)
     local parentContext = Tooltip.getContext(self.parent)
     local tooltipParent = parentContext and parentContext.parent or self.parent
     local ok, problem = pcall(function()
-        self._contentHost, self._contentHostInterfaceID = host, host.interfaceID
+        self._contentHost = host
         Scroll.attach(self, host, {
             width = 0,
             height = 0,
@@ -266,7 +271,7 @@ function NisPanel:_SyncContent(visible)
             discardBuildingOverlay(self, component)
         end
         self._buildingOverlays = nil
-        self._contentHost, self._contentHostInterfaceID, self._contentInterfaceID = nil, nil, nil
+        self._contentHost, self._contentInterfaceID = nil, nil
         self.scrollY = scrollY
         error(problem, 0)
     end
@@ -303,7 +308,7 @@ function NisPanel:_SyncOverlays(hidden)
     if not loaded(self) then return end
     local shellHidden = hidden
     for component, overlay in pairs(self.overlays) do
-        if ui.Interfaces:GetInterface(overlay.interfaceID) ~= nil then
+        if Lifetime.available(Lifetime.scope(component)) then
             if not hidden and overlay.layout then overlay.layout() end
             Components.setHidden(component, hidden or (overlay.isVisible and not overlay.isVisible() or false))
             if not component.hidden then component:MoveToFront() end
@@ -597,14 +602,20 @@ end
 
 function NisPanel:RefreshRowBackgrounds()
     local contentInterfaceID = self._contentInterfaceID or self.interfaceID
-    RowBackgrounds.clear(self.rowBackgrounds, contentInterfaceID)
-    if self.content == nil or ui.Interfaces:GetInterface(contentInterfaceID) == nil then
+    if self.content == nil or not Lifetime.available(Lifetime.scope(self.content)) then
+        RowBackgrounds.clear(self.rowBackgrounds, contentInterfaceID)
         self.rowBackgrounds = {}
         return
     end
     local host = self._contentHost or self.surface.container
-    self.rowBackgrounds =
-        RowBackgrounds.apply(self.content, host.height, self, self.rowBackgroundColours, self.rowBackgroundEdgeToEdge)
+    self.rowBackgrounds = RowBackgrounds.apply(
+        self.content,
+        host.height,
+        self,
+        self.rowBackgroundColours,
+        self.rowBackgroundEdgeToEdge,
+        self.rowBackgrounds
+    )
 end
 
 function NisPanel:SetTooltip(value)
@@ -706,6 +717,9 @@ function NisPanel:Destroy()
     if self._destroyed or self._destroying then return end
     self._destroying = true
     self._contentReady = false
+    Tooltip.releaseOwner(self)
+    self:_CancelDrag()
+    if self.resize then self.resize:Cancel() end
     local toggleButton = self._toggleButton
     self._toggleButton = nil
     if toggleButton then
@@ -713,8 +727,14 @@ function NisPanel:Destroy()
         toggleButton:SetActive(false)
     end
     local ok, problem = pcall(self._ReleaseContent, self)
+    self._destroyingManagedFlow = true
+    if self.root then
+        local drained, failure = pcall(Tooltip.destroyOwned, self.root)
+        if not drained and ok then
+            ok, problem = false, failure
+        end
+    end
     WorldMap.unwatch(self)
-    self:_CancelDrag()
     NisNative.detach(self)
     NisPersistence.unregister(self)
     self._destroyed = true
@@ -734,9 +754,8 @@ function NisPanel:Destroy()
     end
     if self._topLevelVisibilityID then Event.Logic.Unsubscribe(self._topLevelVisibilityID) end
     self._topLevelVisibilityID = nil
-    if self._resizeHookID and ui.Interfaces:GetInterface(self.interfaceID) ~= nil then
-        self.parent:Unsubscribe(ui.Hook.ONRESIZE, self._resizeHookID)
-    end
+    if self._resizeHookID then Components.unsubscribe(self.parent, ui.Hook.ONRESIZE, self._resizeHookID) end
+    self._resizeHookID = nil
     self:_SyncOverlays(true)
     Tooltip.unbind(self)
     if self._nisTabs then
@@ -745,11 +764,11 @@ function NisPanel:Destroy()
     end
     if self.dragLayer then
         InterfaceMouse.EndCapture(self.dragLayer)
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.dragLayer:Destroy() end
+        Components.destroy(self.dragLayer, self.interfaceID)
         self.dragLayer = nil
     end
     if self.root then
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
     end
     self.surface = nil
@@ -938,9 +957,10 @@ local function buildPanel(parent, options, policy)
     })
     self.surface = surface
     self.root = surface.root
-    Components.setHidden(self.root, self._nisHidden)
     self.interfaceID = surface.interfaceID
     self._shellInterfaceID = self.interfaceID
+    Tooltip.own(self, self.root, parent)
+    Components.setHidden(self.root, self._nisHidden)
     self.width, self.height = self.root.width, self.root.height
     surface.background.spriteID = Sprites.NIS_PANEL.content
     surface.top.spriteID = Sprites.NIS_PANEL.contentTop
@@ -989,16 +1009,23 @@ local function buildPanel(parent, options, policy)
     self.closeBacking:SetSize(CLOSE_SIZE, CLOSE_SIZE)
     self.closeSprite = sprite(self.closeButton, art.close)
     self.closeSprite:SetSize(CLOSE_SIZE, CLOSE_SIZE)
-    self.closeButton:Subscribe(
+    Components.subscribe(
+        self.closeButton,
         ui.Hook.ONMOUSEOVER,
+        "prettyui_control",
         function()
             self.closeSprite.spriteID = art.closeOver
         end
     )
-    self.closeButton:Subscribe(ui.Hook.ONMOUSELEAVE, function()
-        self.closeSprite.spriteID = art.close
-    end)
-    self.closeButton:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(
+        self.closeButton,
+        ui.Hook.ONMOUSELEAVE,
+        "prettyui_control",
+        function()
+            self.closeSprite.spriteID = art.close
+        end
+    )
+    Components.subscribe(self.closeButton, ui.Hook.ONCLICK, "prettyui_control", function()
         self:Close()
         return false
     end)
@@ -1015,7 +1042,7 @@ local function buildPanel(parent, options, policy)
     })
     self.dragLayer.clickthrough = false
     Cursor.apply(self.dragLayer, config.Cursor.TOPLEVEL_V2_MOVE, true)
-    self.dragLayer:Subscribe(ui.Hook.ONCLICK, function(component, x, y)
+    Components.subscribe(self.dragLayer, ui.Hook.ONCLICK, "prettyui_control", function(component, x, y)
         if
             not self.locked
             and not self.dragState
@@ -1039,8 +1066,8 @@ local function buildPanel(parent, options, policy)
         end
         return false
     end
-    self.dragLayer:Subscribe(ui.Hook.ONHOLD, move)
-    self.dragLayer:Subscribe(ui.Hook.ONDRAG, move)
+    Components.subscribe(self.dragLayer, ui.Hook.ONHOLD, "prettyui_control", move)
+    Components.subscribe(self.dragLayer, ui.Hook.ONDRAG, "prettyui_control", move)
     local function release(component, x, y)
         if self._nisTabPress then
             self:_StopNisTabDrag(component, x, y)
@@ -1049,9 +1076,11 @@ local function buildPanel(parent, options, policy)
         end
         return false
     end
-    self.dragLayer:Subscribe(ui.Hook.ONRELEASE, release)
-    self.dragLayer:Subscribe(
+    Components.subscribe(self.dragLayer, ui.Hook.ONRELEASE, "prettyui_control", release)
+    Components.subscribe(
+        self.dragLayer,
         ui.Hook.ONDRAGCOMPLETE,
+        "prettyui_control",
         function(component, _, x, y)
             return release(component, x, y)
         end
@@ -1061,7 +1090,7 @@ local function buildPanel(parent, options, policy)
     -- DragBounds updates the root before its callback, so this hook must be first.
     nextResizeID = nextResizeID + 1
     self._resizeHookID = "prettyui_nis_panel_parent_" .. nextResizeID
-    parent:Subscribe(ui.Hook.ONRESIZE, self._resizeHookID, function()
+    Components.subscribe(parent, ui.Hook.ONRESIZE, self._resizeHookID, function()
         if WorldMap.isSuspended() or self:_SyncTopLevelVisibility() then return true end
         self:_CheckDragEnvironment()
         if self.resize then self.resize:Cancel() end

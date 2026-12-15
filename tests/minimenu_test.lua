@@ -54,13 +54,10 @@ local function component(parent, kind, interfaceID, categoryID, dynamicID)
         updateLayout(self)
     end
     function result:Subscribe(hook, id, callback)
-        if callback == nil then
-            callback, id = id, "default"
-        end
-        self.subscriptions[tostring(hook) .. ":" .. tostring(id)] = callback
+        self.subscriptions[tostring(hook) .. ":" .. id] = callback
     end
     function result:Unsubscribe(hook, id)
-        self.subscriptions[tostring(hook) .. ":" .. tostring(id or "default")] = nil
+        self.subscriptions[tostring(hook) .. ":" .. id] = nil
     end
     function result.MoveToFront() end
     function result:Destroy()
@@ -233,7 +230,7 @@ local function readyMenu(build, labels)
 end
 
 local function hook(componentValue, eventType, id)
-    return componentValue.subscriptions[tostring(eventType) .. ":" .. tostring(id or "default")]
+    return componentValue.subscriptions[tostring(eventType) .. ":" .. (id or "prettyui_control")]
 end
 local function findOverlay(parent)
     for _, child in ipairs(parent.children) do

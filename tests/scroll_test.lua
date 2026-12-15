@@ -64,10 +64,11 @@ local function component(parent, kind, categoryID, dynamicID)
         self.scrollX, self.scrollY = x, y
     end
     function result:Subscribe(hook, name, callback)
-        self.subscriptions[hook] = callback or name
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][name] = callback
     end
-    function result:Unsubscribe(hook)
-        self.subscriptions[hook] = nil
+    function result:Unsubscribe(hook, name)
+        if self.subscriptions[hook] then self.subscriptions[hook][name] = nil end
     end
     function result.MoveToFront() end
     function result.MoveToBack() end
@@ -206,12 +207,12 @@ anchor:SetPos(0, 5)
 scroll:ScrollToChild(anchor)
 expect(scroll.scrollY, 0, "scroll-to-child clamps anchors near the start of the content")
 
-local handled = scroll.content.subscriptions[ui.Hook.ONSCROLLWHEEL](scroll.content, 1)
+local handled = scroll.content.subscriptions[ui.Hook.ONSCROLLWHEEL].prettyui_control(scroll.content, 1)
 expect(handled, false, "wheel input is consumed while scrolling")
 expect(scroll.scrollY, 32, "wheel input advances by the configured step")
 
 scroll:SetScrollPosition(0)
-scroll.content.subscriptions[ui.Hook.ONSCROLLWHEEL](scroll.content, -1)
+scroll.content.subscriptions[ui.Hook.ONSCROLLWHEEL].prettyui_control(scroll.content, -1)
 expect(forwarded, 1, "wheel input forwards to a parent at the scroll boundary")
 
 scroll:SetScrollable(false)
@@ -247,8 +248,9 @@ for index = 1, 5 do
 end
 expect(window.scrollbarVisible, true, "flow layout overflow reveals the window bar")
 local removedY = rows[2].y
-rows[2]:Destroy()
-expect(rows[3].y, removedY, "destroying text reclaims its flow row")
+require("src/core/layout").remove(window, rows[2])
+require("src/core/components").destroy(rows[2], window.interfaceID)
+expect(rows[3].y, removedY, "removing native text reclaims its flow row")
 expect(#window._managedFlowEntries, 4, "destroyed text leaves the flow registry")
 local replacement = window:AddText({ text = "Replacement", height = 30 })
 expect(replacement.y, rows[5].y + rows[5].height + 2, "new text follows the reflowed rows")
@@ -274,10 +276,10 @@ rawMousePosition = {
     x = thumbDrag.x + clickX,
     y = thumbDrag.y + clickY,
 }
-thumbDrag.subscriptions[ui.Hook.ONCLICK](thumbDrag, clickX, clickY)
+thumbDrag.subscriptions[ui.Hook.ONCLICK].prettyui_control(thumbDrag, clickX, clickY)
 expect(thumbDrag.width, 16, "thumb capture stays local until the first hold")
 local scrollPositionUpdates = window._scroll.viewport.scrollPositionUpdates
-thumbDrag.subscriptions[ui.Hook.ONHOLD](thumbDrag, clickX, clickY)
+thumbDrag.subscriptions[ui.Hook.ONHOLD].prettyui_control(thumbDrag, clickX, clickY)
 expect(thumbDrag.width, parent.width, "first hold expands the thumb capture")
 expect(window.scrollY, 0, "capture expansion does not rewind or advance scrolling")
 expect(
@@ -290,21 +292,22 @@ rawMousePosition = {
     x = rawMousePosition.x,
     y = rawMousePosition.y + 40,
 }
-thumbDrag.subscriptions[ui.Hook.ONHOLD](thumbDrag, rawMousePosition.x, rawMousePosition.y)
+thumbDrag.subscriptions[ui.Hook.ONHOLD].prettyui_control(thumbDrag, rawMousePosition.x, rawMousePosition.y)
 expect(thumbDrag.width, parent.width, "window overlay synchronization preserves the expanded thumb capture")
 local draggedScrollY = window.scrollY
 expect(draggedScrollY > 0, true, "thumb hold advances the scroll position")
 local dragStartHandler = thumbDrag.subscriptions[ui.Hook.ONDRAG]
+    and thumbDrag.subscriptions[ui.Hook.ONDRAG].prettyui_control
 if dragStartHandler then dragStartHandler(thumbDrag, clickX, clickY) end
 expect(window.scrollY, draggedScrollY, "drag-start coordinates do not rewind an active thumb drag")
 scrollPositionUpdates = window._scroll.viewport.scrollPositionUpdates
-thumbDrag.subscriptions[ui.Hook.ONHOLD](thumbDrag, rawMousePosition.x, rawMousePosition.y)
+thumbDrag.subscriptions[ui.Hook.ONHOLD].prettyui_control(thumbDrag, rawMousePosition.x, rawMousePosition.y)
 expect(
     window._scroll.viewport.scrollPositionUpdates,
     scrollPositionUpdates,
     "a stationary scrollbar drag skips duplicate native scroll writes"
 )
-thumbDrag.subscriptions[ui.Hook.ONRELEASE]()
+thumbDrag.subscriptions[ui.Hook.ONRELEASE].prettyui_control()
 expect(thumbDrag.width, 16, "thumb capture returns to the visual thumb after release")
 
 local fixedWindow = Window.new(parent, {

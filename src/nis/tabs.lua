@@ -1,4 +1,5 @@
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local Cursor = require("src/core/cursor")
 local Sprites = require("src/core/sprites")
 local Tooltip = require("src/tooltip")
@@ -44,7 +45,11 @@ local function sprite(view, parent, spriteID, opaque, iconPanel)
 end
 
 local function loaded(view)
-    return view.root ~= nil and ui.Interfaces:GetInterface(view.interfaceID) ~= nil
+    return view.root ~= nil
+        and Lifetime.available(Lifetime.scope(view.root)) ~= nil
+        and view.panel ~= nil
+        and view.panel.root ~= nil
+        and Lifetime.available(Lifetime.scope(view.panel.root)) ~= nil
 end
 
 local function tabText(panel)
@@ -58,7 +63,7 @@ function Tab:Release()
     if self.tooltipAttachment then self.tooltipAttachment:Hide() end
     Tooltip.unbind(self, "tooltipAttachment")
     if self.hit then
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.hit:Destroy() end
+        Components.destroy(self.hit, self.interfaceID)
         self.hit = nil
     end
     self.retained, self.dragOwner = nil, nil
@@ -71,7 +76,6 @@ local function discardTab(tab)
 end
 
 local function clearTabs(view, preserveInputs)
-    local isLoaded = loaded(view)
     if not preserveInputs then
         for _, tab in ipairs(view.tabs) do
             discardTab(tab)
@@ -79,11 +83,11 @@ local function clearTabs(view, preserveInputs)
     end
     view.tabs = {}
     if view.parts then
-        if isLoaded then view.parts:Destroy() end
+        Components.destroy(view.parts, view.interfaceID)
         view.parts = nil
     end
     for _, item in ipairs(view.navigationHits) do
-        if isLoaded then item.component:Destroy() end
+        Components.destroy(item.component, view.interfaceID)
     end
     view.navigationHits = {}
     view.visuals = {}
@@ -134,7 +138,7 @@ local function makeTab(view, panel, x, selected, preview, previousTabs)
         -- Lua owns the gesture, as for header dragging and resize handles.
         -- Native self-dragging would also move/hide this capture component.
         Cursor.apply(tab.hit, nil, false)
-        tab.hit:Subscribe(ui.Hook.ONCLICK, function(component, px, py)
+        Components.subscribe(tab.hit, ui.Hook.ONCLICK, "prettyui_control", function(component, px, py)
             local actor = tab.dragOwner or view.panel
             if not actor.locked then
                 actor:_BeginNisTabDrag(panel, component, px, py, tab)
@@ -147,16 +151,18 @@ local function makeTab(view, panel, x, selected, preview, previousTabs)
             if actor then actor:_MoveNisTabDrag(component, px, py) end
             return false
         end
-        tab.hit:Subscribe(ui.Hook.ONHOLD, move)
-        tab.hit:Subscribe(ui.Hook.ONDRAG, move)
+        Components.subscribe(tab.hit, ui.Hook.ONHOLD, "prettyui_control", move)
+        Components.subscribe(tab.hit, ui.Hook.ONDRAG, "prettyui_control", move)
         local function release(component, px, py)
             local actor = tab.dragOwner or view.panel
             if actor then actor:_StopNisTabDrag(component, px, py) end
             return false
         end
-        tab.hit:Subscribe(ui.Hook.ONRELEASE, release)
-        tab.hit:Subscribe(
+        Components.subscribe(tab.hit, ui.Hook.ONRELEASE, "prettyui_control", release)
+        Components.subscribe(
+            tab.hit,
             ui.Hook.ONDRAGCOMPLETE,
+            "prettyui_control",
             function(component, _, px, py)
                 return release(component, px, py)
             end
@@ -183,7 +189,7 @@ local function navigation(view, x, text, action)
     Components.setHidden(hit, true)
     hit.enabled = false
     Cursor.apply(hit, nil, false)
-    hit:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(hit, ui.Hook.ONCLICK, "prettyui_control", function()
         action()
         return false
     end)
@@ -564,7 +570,7 @@ end
 function NisTabs:Destroy()
     clearTabs(self)
     if self.root then
-        if loaded(self) then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
     end
     self.panel = nil

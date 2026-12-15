@@ -1,5 +1,6 @@
 -- Native docking coordinator: public operations, membership and saved restoration.
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local Sprites = require("src/core/sprites")
 local Persistence = require("src/nis/persistence")
 local NisGroup = require("src/nis/group")
@@ -159,7 +160,7 @@ function Native.candidate(panel, x, y)
         or panel._nisNative
         or not panel.root
         or panel.locked
-        or not ui.Interfaces:GetInterface(panel.interfaceID)
+        or not Lifetime.available(Lifetime.scope(panel.root))
     then
         return nil
     end
@@ -276,9 +277,9 @@ local function removeGroup(group)
 end
 
 finishGroup = function(group)
-    if not Reconcile.releaseGroup(group) then return false end
+    local released = Reconcile.releaseGroup(group)
     removeGroup(group)
-    return true
+    return released
 end
 
 Native.clearPreview = Preview.clear
@@ -377,7 +378,7 @@ local function abandonMember(group, panel)
     if group.active == panel then
         nativeOK, nativeError = pcall(nativePage, group)
     end
-    if panel.root and ui.Interfaces:GetInterface(panel.interfaceID) then
+    if panel.root and Lifetime.available(Lifetime.scope(panel.root)) then
         local rect = binding.free
         local width = math.max(panel.minWidth, math.min(rect.width, panel.maxWidth or math.huge))
         local height = math.max(panel.minHeight, math.min(rect.height, panel.maxHeight or math.huge))
@@ -485,7 +486,7 @@ local function dockHost(panel, target, batched, tracing)
         or panel._nisNative
         or (panel.locked or NativeInterfaceSettings.isNativeEditingLocked()) and not restoring
         or not panel.root
-        or not ui.Interfaces:GetInterface(panel.interfaceID)
+        or not Lifetime.available(Lifetime.scope(panel.root))
     then
         traceDockFailure(tracing, "panel-unavailable", panel)
         return nil
@@ -572,7 +573,7 @@ local function validDockMembers(panel, target, members, tracing)
             or member._nisHidden
             or not member.root
             or not same(member.parent, panel.parent)
-            or not ui.Interfaces:GetInterface(member.interfaceID)
+            or not Lifetime.available(Lifetime.scope(member.root))
         then
             if tracing then
                 traceDockFailure(
@@ -660,9 +661,17 @@ local function rollbackDock(group, members, created, oldGroup, problem, panel, h
     end
     warn(problem)
     for _, member in ipairs(members) do
-        if member._nisNative and member._nisNative.group == group then Native.detach(member) end
+        if member._nisNative and member._nisNative.group == group then
+            local ok, cleanupError = pcall(Native.detach, member)
+            if not ok then warn(cleanupError) end
+        end
     end
-    if created and #group.members == 0 and not group.dead then finishGroup(group) end
+    if created and not group.dead then
+        finishGroup(group)
+        for _, member in ipairs(members) do
+            if member._nisNative and member._nisNative.group == group then member._nisNative = nil end
+        end
+    end
     if oldGroup then NisGroup.restore(oldGroup, false) end
     if tracing then
         Trace.log("native.dock.rollback-result", "panel", Trace.panel(panel), "strip", Trace.strip(panel))
@@ -1174,6 +1183,12 @@ function Native.restore(panel, snapshot)
     return Native.sync(panel)
 end
 
+local function clearMemberBindings(group, members)
+    for _, panel in ipairs(members) do
+        if panel._nisNative and panel._nisNative.group == group then panel._nisNative = nil end
+    end
+end
+
 function Native.shutdown()
     Native.clearPreview()
     for panel in pairs(pending) do
@@ -1187,8 +1202,9 @@ function Native.shutdown()
         for _, panel in ipairs(members) do
             if not Native.detach(panel) then complete = false end
         end
-        if not group.dead and #group.members == 0 and not finishGroup(group) then
-            complete = false
+        if not group.dead then
+            if not finishGroup(group) then complete = false end
+            clearMemberBindings(group, members)
         end
     end
     -- Shutdown restores native state, but keeps persisted named memberships.

@@ -1,5 +1,6 @@
 -- Owns native Logic/Draw subscriptions and restoration-batch timing.
 local WorldMap = require("src/core/world_map")
+local Lifetime = require("src/core/component_lifetime")
 
 local NativeRuntime = {}
 local IDLE_AUDIT_TICKS = 8
@@ -215,7 +216,12 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
         for _, panel in ipairs(members) do
             actions.detach(panel)
         end
-        if not group.dead and #group.members == 0 then actions.finishGroup(group) end
+        if not group.dead then
+            actions.finishGroup(group)
+            for _, panel in ipairs(members) do
+                if panel._nisNative and panel._nisNative.group == group then panel._nisNative = nil end
+            end
+        end
     end
 
     local function groupHidden(group)
@@ -225,7 +231,19 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
     end
 
     local function tickGroup(group)
-        if group.dead or #group.members == 0 then return end
+        if group.dead then return end
+        if #group.members == 0 then
+            actions.finishGroup(group)
+            return
+        end
+        local area = Lifetime.available(Lifetime.scope(group.area))
+        if not area then return recoverGroup(group, "native interface retired") end
+        group.area = area
+        for _, panel in ipairs(group.members) do
+            if not panel.root or not Lifetime.available(Lifetime.scope(panel.root)) then
+                return recoverGroup(group, "native panel retired")
+            end
+        end
         if groupHidden(group) then
             group.mapPaused = true
             suspend(group)
@@ -312,15 +330,22 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
 
     function Runtime.start()
         if subscribed then return end
-        Event.Logic.Subscribe(EVENT_ID, function()
-            local ok, problem = pcall(tick)
-            Runtime.restoringBatch = false -- Also release the guard if a native getter throws.
-            if not ok then warn(problem) end
+        local ok, problem = pcall(function()
+            Event.Logic.Subscribe(EVENT_ID, function()
+                local ticked, failure = pcall(tick)
+                Runtime.restoringBatch = false -- Also release the guard if a native getter throws.
+                if not ticked then warn(failure) end
+            end)
+            Event.Draw.Subscribe(EVENT_ID, function()
+                local drawn, failure = pcall(beforeDraw)
+                if not drawn then warn(failure) end
+            end)
         end)
-        Event.Draw.Subscribe(EVENT_ID, function()
-            local ok, problem = pcall(beforeDraw)
-            if not ok then warn(problem) end
-        end)
+        if not ok then
+            pcall(function() Event.Logic.Unsubscribe(EVENT_ID) end)
+            pcall(function() Event.Draw.Unsubscribe(EVENT_ID) end)
+            error(problem, 0)
+        end
         subscribed = true
     end
 

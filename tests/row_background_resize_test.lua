@@ -62,8 +62,7 @@ local owner = {
 }
 function owner:SetContentHeight(height) self.contentHeight = height end
 function owner:RefreshRowBackgrounds()
-    RowBackgrounds.clear(self.rowBackgrounds, self.interfaceID)
-    self.rowBackgrounds = RowBackgrounds.apply(content, 120, self, { 10, 20 }, false)
+    self.rowBackgrounds = RowBackgrounds.apply(content, 120, self, { 10, 20 }, false, self.rowBackgrounds)
 end
 
 owner:RefreshRowBackgrounds()
@@ -73,7 +72,6 @@ expect(oldBackground.height, 28, "collapsed row background matches header height
 Layout.resize(owner, collapse, 60)
 expect(collapseRoot.height, 60, "collapse flow row receives expanded height")
 expect(followingRoot.y, 80, "following row moves below expanded collapse")
-expect(oldBackground.destroyed, true, "expansion destroys stale row background")
 expect(owner.rowBackgrounds[1].height, 68, "row background expands with collapse content")
 expect(owner.rowBackgrounds[2].y, 76, "following row background moves with reflow")
 
