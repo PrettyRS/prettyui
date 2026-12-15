@@ -726,7 +726,9 @@ menu = readyMenu(function(native)
     parent = PrettyMiniMenu.AddSubmenu(native, "Interface unload", children())
 end)
 openMenu(menu)
-assert(hoverParent(menu, parent))
+local unloadedOverlay = assert(hoverParent(menu, parent))
+local nativeInterfaceID, nativeStaticID = nativeHitbox.interfaceID, nativeHitbox.staticID
+local overlayCategoryID, overlayDynamicID = unloadedOverlay.categoryID, unloadedOverlay.dynamicID
 -- Native menus live in a different interface from the viewport. Unloading that
 -- interface removes its tree before the native close notification is delivered.
 for index, child in ipairs(root.children) do
@@ -737,7 +739,24 @@ for index, child in ipairs(root.children) do
 end
 nativeHitbox = nil
 Interfaces.unload(2)
+expect(ui.Interfaces:GetInterface(nativeInterfaceID), nil, "unloaded native interface is unavailable")
+expect(
+    ui.Interfaces:GetComponent(nativeInterfaceID, nativeStaticID),
+    nil,
+    "unloaded static lookup cannot fall back to a legacy component ID"
+)
+expect(
+    ui.Interfaces:GetComponent(nativeInterfaceID * 65536 + nativeStaticID),
+    nil,
+    "unloaded packed static lookup remains unavailable"
+)
+expect(
+    ui.Interfaces:GetComponent(nativeInterfaceID, nativeStaticID, overlayCategoryID, overlayDynamicID),
+    nil,
+    "unloaded dynamic lookup cannot resolve the viewport"
+)
 closeMenu()
+expect(root.destroyed, false, "closing an unloaded native menu preserves the viewport")
 mountNativeHitbox()
 menu = readyMenu(function(native)
     parent = PrettyMiniMenu.AddSubmenu(native, "Remounted", children(function() selected = "remounted" end))
