@@ -1,6 +1,7 @@
 -- Owns synthetic tabs, mixed-row placement and docked-page visibility.
 -- Coordinator callbacks keep selection and restoration policy out of rendering.
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local Sprites = require("src/core/sprites")
 local Tooltip = require("src/tooltip")
 local Cursor = require("src/core/cursor")
@@ -123,7 +124,7 @@ function View.new(Host, actions)
     local function releaseTab(tab)
         if tab.tooltipAttachment then tab.tooltipAttachment:Hide() end
         Tooltip.unbind(tab, "tooltipAttachment")
-        if tab.hit and ui.Interfaces:GetInterface(tab.interfaceID) then tab.hit:Destroy() end
+        Components.destroy(tab.hit, tab.interfaceID)
         tab.hit, tab.retained, tab.dragOwner = nil, nil, nil
     end
 
@@ -132,7 +133,7 @@ function View.new(Host, actions)
     Tab.Release = releaseTab
 
     local function destroyTab(tab)
-        if tab.visual and ui.Interfaces:GetInterface(tab.frameID) then tab.visual:Destroy() end
+        Components.destroy(tab.visual, tab.frameID)
         tab.visual = nil
         if tab.retained then
             -- The drag gesture owns the enlarged GAME_AREA capture until release.
@@ -186,7 +187,7 @@ function View.new(Host, actions)
         tab.hit.enabled = false
         Cursor.apply(tab.hit, nil, false)
         if native then
-            tab.hit:Subscribe(ui.Hook.ONCLICK, function()
+            Components.subscribe(tab.hit, ui.Hook.ONCLICK, "prettyui_control", function()
                 local ok, problem = pcall(function()
                     nativePage(group)
                     actions.sync(panel)
@@ -195,7 +196,7 @@ function View.new(Host, actions)
                 return false
             end)
         else
-            tab.hit:Subscribe(ui.Hook.ONCLICK, function(component, x, y)
+            Components.subscribe(tab.hit, ui.Hook.ONCLICK, "prettyui_control", function(component, x, y)
                 local actor = tab.dragOwner or panel
                 local ok, problem = pcall(function()
                     actor:_BeginNativeTabDrag(component, x, y, tab)
@@ -210,25 +211,26 @@ function View.new(Host, actions)
                 if not ok then group.failure = problem end
                 return false
             end
-            tab.hit:Subscribe(ui.Hook.ONHOLD, move)
-            tab.hit:Subscribe(ui.Hook.ONDRAG, move)
+            Components.subscribe(tab.hit, ui.Hook.ONHOLD, "prettyui_control", move)
+            Components.subscribe(tab.hit, ui.Hook.ONDRAG, "prettyui_control", move)
             local function stop(component, x, y)
                 local actor = tab.dragOwner or panel
                 local ok, problem = pcall(function() actor:_StopNativeTabDrag(component, x, y) end)
                 if not ok then group.failure = problem end
                 return false
             end
-            tab.hit:Subscribe(ui.Hook.ONRELEASE, stop)
-            tab.hit:Subscribe(
+            Components.subscribe(tab.hit, ui.Hook.ONRELEASE, "prettyui_control", stop)
+            Components.subscribe(
+                tab.hit,
                 ui.Hook.ONDRAGCOMPLETE,
+                "prettyui_control",
                 function(component, _, x, y)
                     return stop(component, x, y)
                 end
             )
             Tooltip.bind(tab, tab.hit, panel.parent, {
                 text = panel.tabText or "Panel",
-                placement = "above",
-                placementFallback = false,
+                _nisTab = true,
             }, "tooltipAttachment")
         end
         group.constructingTab = nil
@@ -236,7 +238,10 @@ function View.new(Host, actions)
     end
 
     local function alignTab(tab, x, y, show, sorting)
-        if not tab.visual then return end
+        if not tab.visual then
+            if tab.tooltipAttachment then tab.tooltipAttachment:Hide() end
+            return
+        end
         local view = tab.host.overflow
         tab.x, tab.y = x, y
         local vx, vy = x - view.viewport.x, y - view.viewport.y
@@ -248,14 +253,19 @@ function View.new(Host, actions)
             tab.clipOffset = left - x
             local tx, ty = Host.rectInParent(tab.member or tab.group.members[1], tab.host.frame)
             tx, ty = tx + left, ty + y
-            if hit.x ~= tx or hit.y ~= ty then hit:SetPos(tx, ty) end
-            if hit.width ~= width then hit:SetSize(width, HEIGHT) end
+            local moved = hit.x ~= tx or hit.y ~= ty
+            local resized = hit.width ~= width
+            if moved then hit:SetPos(tx, ty) end
+            if resized then hit:SetSize(width, HEIGHT) end
             local input = show and width > 0 and not sorting and not tab.group.incomingPreview
             if hit.hidden == input then Components.setHidden(hit, not input) end
             if hit.enabled ~= input then hit.enabled = input end
             if input and not tab.shown then hit:MoveToFront() end
             if not input and tab.tooltipAttachment then tab.tooltipAttachment:Hide() end
+            tab.tooltipNeedsRefresh = input and (moved or resized) or nil
             tab.shown = input
+        elseif tab.retained and tab.tooltipAttachment then
+            tab.tooltipAttachment:Hide()
         end
     end
 
@@ -273,7 +283,7 @@ function View.new(Host, actions)
     end
 
     local function suspendPanel(panel, binding)
-        if not panel.root or not ui.Interfaces:GetInterface(panel.interfaceID) then return end
+        if not panel.root or not Lifetime.available(Lifetime.scope(panel.root)) then return end
         if not panel.root.hidden or panel.root.enabled ~= false then
             cancelScrollCapture(panel._scroll)
             Components.setHidden(panel.root, true)
@@ -669,10 +679,10 @@ function View.new(Host, actions)
 
     local function alignPanel(group, host, current, panel)
         local binding = group.bindings[panel]
-        if not panel.root or not ui.Interfaces:GetInterface(panel.interfaceID) then return end
+        if not panel.root or not Lifetime.available(Lifetime.scope(panel.root)) then return end
         local x, y, width, height = Host.rectInParent(panel, host.content)
         if not group.grouped then
-            y, height = y + HEIGHT, height - HEIGHT
+            y, height = y + HEIGHT, math.max(0, height - HEIGHT)
         end
         local changed = panel.root.x ~= x
             or panel.root.y ~= y
@@ -691,6 +701,18 @@ function View.new(Host, actions)
         end
         binding.visible = visible
         binding.current = current
+    end
+
+    local function refreshVisibleTabTooltips(group)
+        for _, panel in ipairs(group.members) do
+            local tab = group.bindings[panel].tabs[group.current]
+            if tab.tooltipNeedsRefresh then
+                tab.tooltipNeedsRefresh = nil
+                if tab.shown and not tab.retained and tab.tooltipAttachment then
+                    tab.tooltipAttachment:_RefreshIfVisible()
+                end
+            end
+        end
     end
 
     local function align(group)
@@ -713,6 +735,7 @@ function View.new(Host, actions)
         for _, panel in ipairs(group.members) do
             alignPanel(group, host, current, panel)
         end
+        refreshVisibleTabTooltips(group)
     end
 
     local function raiseGroup(group)
@@ -730,6 +753,12 @@ function View.new(Host, actions)
             raiseTab(group.bindings[panel].tabs[group.current])
         end
         host.overflow:Raise()
+        for _, panel in ipairs(group.members) do
+            local tab = group.bindings[panel].tabs[group.current]
+            if tab.shown and tab.hit and not tab.retained and tab.tooltipAttachment then
+                tab.tooltipAttachment:_RefreshIfVisible()
+            end
+        end
     end
 
     return {

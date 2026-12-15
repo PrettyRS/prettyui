@@ -1,11 +1,23 @@
 local Components = require("src/core/components")
 local RowBackgrounds = {}
 local BACKGROUND_PADDING = 4
+local shapes = setmetatable({}, { __mode = "k" })
+
+local function destroyBackground(background, interfaceID)
+    shapes[background] = nil
+    Components.destroy(background, interfaceID)
+end
 
 function RowBackgrounds.clear(backgrounds, interfaceID)
-    if ui.Interfaces:GetInterface(interfaceID) == nil then return end
     for _, background in ipairs(backgrounds or {}) do
-        background:Destroy()
+        destroyBackground(background, interfaceID)
+    end
+end
+
+local function trim(backgrounds, count, interfaceID)
+    for index = #backgrounds, count + 1, -1 do
+        destroyBackground(backgrounds[index], interfaceID)
+        backgrounds[index] = nil
     end
 end
 
@@ -13,7 +25,7 @@ local function recordRow(rowsByY, entry)
     local placement = entry.placement or {}
     if placement._flowAbsolute == true then return end
     local component = entry.component
-    local root = component and (component.root or component) or nil
+    local root = component and (type(component) == "table" and component.root or component) or nil
     local y = math.floor(tonumber(root and root.y) or tonumber(placement.y) or 0)
     local height = math.max(0, math.floor(tonumber(root and root.height) or tonumber(placement.height) or 0))
     local row = rowsByY[y]
@@ -79,17 +91,16 @@ local function drawRegion(
     edgeToEdge,
     contentHeight,
     paddingLeft,
-    paddingRight
+    paddingRight,
+    background
 )
     local top = region.top
     local bottom = region.bottom
     local left = paddingLeft
     local width = -(paddingLeft + paddingRight)
     if edgeToEdge == true then
-        local centre = (region.top + region.bottom) * 0.5
-        top = previous == nil and 0 or math.floor(((previous.top + previous.bottom) * 0.5 + centre) * 0.5 + 0.5)
-        bottom = following == nil and contentHeight
-            or math.floor((centre + (following.top + following.bottom) * 0.5) * 0.5 + 0.5)
+        top = previous == nil and 0 or math.floor((previous.bottom + region.top) * 0.5 + 0.5)
+        bottom = following == nil and contentHeight or math.floor((region.bottom + following.top) * 0.5 + 0.5)
         left = 0
         width = 0
     else
@@ -98,19 +109,40 @@ local function drawRegion(
         left = left - BACKGROUND_PADDING
         width = width + BACKGROUND_PADDING * 2
     end
-    local background = Components.new(ui.Rectangle, content)
-    background:SetPos(left, top)
-    background:SetSize(width, math.max(0, bottom - top), 1.0, 0)
-    background.fill = true
-    background.rgba = colour
-    background.clickthrough = true
-    background:MoveToBack()
+    local created = background == nil
+    if created then
+        background = Components.new(ui.Rectangle, content)
+        background.fill = true
+        background.clickthrough = true
+    end
+    local shape = shapes[background]
+    if shape == nil then
+        shape = {}
+        shapes[background] = shape
+    end
+    local height = math.max(0, bottom - top)
+    if shape.left ~= left or shape.top ~= top then
+        background:SetPos(left, top)
+        shape.left, shape.top = left, top
+    end
+    if shape.width ~= width or shape.height ~= height then
+        background:SetSize(width, height, 1.0, 0)
+        shape.width, shape.height = width, height
+    end
+    if shape.colour ~= colour then
+        background.rgba = colour
+        shape.colour = colour
+    end
+    if created then background:MoveToBack() end
     return background
 end
 
-function RowBackgrounds.apply(content, viewportHeight, owner, colours, edgeToEdge)
-    local backgrounds = {}
-    if type(colours) ~= "table" or #colours == 0 then return backgrounds end
+function RowBackgrounds.apply(content, viewportHeight, owner, colours, edgeToEdge, backgrounds)
+    backgrounds = backgrounds or {}
+    if type(colours) ~= "table" or #colours == 0 then
+        trim(backgrounds, 0, owner.interfaceID)
+        return backgrounds
+    end
 
     local rowsByY = {}
     for _, entry in ipairs(owner._managedFlowEntries or {}) do
@@ -133,7 +165,7 @@ function RowBackgrounds.apply(content, viewportHeight, owner, colours, edgeToEdg
     for index, region in ipairs(regions) do
         if region.excluded ~= true then
             colourIndex = colourIndex + 1
-            backgrounds[#backgrounds + 1] = drawRegion(
+            backgrounds[colourIndex] = drawRegion(
                 content,
                 region,
                 regions[index - 1],
@@ -142,11 +174,13 @@ function RowBackgrounds.apply(content, viewportHeight, owner, colours, edgeToEdg
                 edgeToEdge,
                 contentHeight,
                 paddingLeft,
-                paddingRight
+                paddingRight,
+                backgrounds[colourIndex]
             )
         end
     end
 
+    trim(backgrounds, colourIndex, owner.interfaceID)
     return backgrounds
 end
 

@@ -1,18 +1,25 @@
 local Tooltip = require("src/tooltip")
 local NisTabs = require("src/nis/tabs")
 local Persistence = require("src/nis/persistence")
-local Components = require("src/core/components")
-local sameComponent = Components.sameComponent
 local NativeInterfaceSettings = require("src/core/native_interface_settings")
+local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
+local sameComponent = Components.sameComponent
 local WorldMap = require("src/core/world_map")
 local NisGroup = {}
 
 local panels = setmetatable({}, { __mode = "k" })
 local nextOrder = 0
 local previewTarget, previewSource
+local MODE_EVENT_ID = "prettyui_nis_group_mode_restore"
+local pendingModePanels = setmetatable({}, { __mode = "k" })
+local modeRestoreListening = false
 
 local function loaded(panel)
-    return panel and not panel._destroyed and panel.root ~= nil and ui.Interfaces:GetInterface(panel.interfaceID) ~= nil
+    return panel
+        and not panel._destroyed
+        and panel.root ~= nil
+        and Lifetime.available(Lifetime.scope(panel.root)) ~= nil
 end
 
 local function visible(panel, allowLocked)
@@ -26,24 +33,13 @@ local function visible(panel, allowLocked)
         )
 end
 
-local function limits(list)
-    local minWidth, minHeight, maxWidth, maxHeight = 64, 49, math.huge, math.huge
-    for _, panel in ipairs(list) do
-        minWidth = math.max(minWidth, panel.minWidth)
-        minHeight = math.max(minHeight, panel.minHeight)
-        maxWidth = math.min(maxWidth, panel.maxWidth or math.huge)
-        maxHeight = math.min(maxHeight, panel.maxHeight or math.huge)
-    end
-    if minWidth > maxWidth or minHeight > maxHeight then return nil end
-    return minWidth, minHeight, maxWidth, maxHeight
+local function limits()
+    -- Tabs use the host's bounds, not the standalone limits of their pages.
+    return 64, 21, math.huge, math.huge
 end
 
 local function refreshMember(panel, group)
     if not loaded(panel) then return end
-    if panel._nisClassic then
-        Components.setHidden(panel.root, true)
-        return
-    end
 
     local active = panel == group.active and not panel._nisHidden
     if not active then
@@ -64,7 +60,7 @@ end
 local function refresh(group)
     -- Release every outgoing page before allocating the selected page's controls.
     for _, panel in ipairs(group.members) do
-        if not panel._nisClassic and loaded(panel) and (panel ~= group.active or panel._nisHidden) then
+        if loaded(panel) and (panel ~= group.active or panel._nisHidden) then
             panel:_SyncContent(false)
         end
     end
@@ -74,10 +70,11 @@ local function refresh(group)
 end
 
 local function setLimits(group)
-    local minWidth, minHeight, maxWidth, maxHeight = limits(group.members)
+    local minWidth, minHeight, maxWidth, maxHeight = limits()
     group.minWidth, group.minHeight = minWidth, minHeight
     group.maxWidth, group.maxHeight = maxWidth, maxHeight
     for _, panel in ipairs(group.members) do
+        panel._nisStandaloneClamp = nil
         if panel.resize then
             panel.resize.minWidth, panel.resize.minHeight = minWidth, minHeight
             panel.resize.maxWidth, panel.resize.maxHeight = maxWidth, maxHeight
@@ -93,6 +90,20 @@ local function restoreLimits(panel)
         panel.resize.maxHeight = panel.maxHeight or math.huge
         panel.resize:Refresh()
     end
+    if not loaded(panel) then return end
+    local root = panel.root
+    local width = math.max(panel.minWidth, math.min(panel.maxWidth or math.huge, root.width))
+    local height = math.max(panel.minHeight, math.min(panel.maxHeight or math.huge, root.height))
+    local x = math.max(0, math.min(root.x, panel.parent.width - width))
+    local y = math.max(0, math.min(root.y, panel.parent.height - height))
+    if x ~= root.x or y ~= root.y or width ~= root.width or height ~= root.height then
+        panel._updatingBounds = true
+        panel:_ApplyRectSingle(x, y, width, height)
+        panel._updatingBounds = nil
+        if panel._nisPersistenceID then
+            panel._nisStandaloneClamp = { x, y, width, height }
+        end
+    end
 end
 
 local function notify(group)
@@ -105,6 +116,7 @@ end
 
 local function apply(group, x, y, width, height, notifyCallbacks)
     if group.applying then return end
+
     group.applying = true
     local updating = group.updating or {}
     group.updating = updating
@@ -122,10 +134,6 @@ end
 
 local function updateStandalone(panel)
     if not loaded(panel) then return end
-    if panel._nisClassic then
-        Components.setHidden(panel.root, true)
-        return
-    end
     Components.setHidden(panel.root, panel._nisHidden == true)
     panel:_LayoutBody()
     panel:_SyncContent(not panel._nisHidden)
@@ -146,7 +154,7 @@ function NisGroup.clearPreview(source)
     if source ~= nil and previewSource ~= source then return end
     local target = previewTarget
     previewTarget, previewSource = nil, nil
-    if loaded(target) and not target._nisClassic then
+    if loaded(target) then
         local group = target._nisGroup
         target._nisTabs:Refresh(group and group.members or nil, group and group.active or target)
     end
@@ -186,24 +194,14 @@ end
 local function eligible(source, target, includeMembers, allowLocked)
     if not canDock(source, target, allowLocked) then return false end
     local combined = includeMembers and {} or nil
-    local minWidth, minHeight, maxWidth, maxHeight = 64, 49, math.huge, math.huge
     for side = 1, 2 do
         local owner = side == 1 and target or source
         local list = owner._nisGroup and owner._nisGroup.members
         for index = 1, list and #list or 1 do
             local panel = list and list[index] or owner
             if not availableMember(panel, allowLocked) then return false end
-            minWidth = math.max(minWidth, panel.minWidth)
-            minHeight = math.max(minHeight, panel.minHeight)
-            maxWidth = math.min(maxWidth, panel.maxWidth or math.huge)
-            maxHeight = math.min(maxHeight, panel.maxHeight or math.huge)
             if combined then combined[#combined + 1] = panel end
         end
-    end
-    if minWidth > maxWidth or minHeight > maxHeight then return false end
-    local root = target.root
-    if root.width < minWidth or root.width > maxWidth or root.height < minHeight or root.height > maxHeight then
-        return false
     end
     return true, combined
 end
@@ -263,7 +261,6 @@ end
 function NisGroup.reorder(panel, pointerX)
     local group = panel._nisGroup
     if not group or group.active ~= panel or not loaded(panel) then return false end
-    if NativeInterfaceSettings.isLocked() then return false end
     for _, member in ipairs(group.members) do
         if member.locked then return false end
     end
@@ -314,13 +311,50 @@ function NisGroup.dock(source, target, notifyCallbacks, allowLocked)
     return true
 end
 
+local function stopModeRestore()
+    if not modeRestoreListening then return end
+    Event.Logic.Unsubscribe(MODE_EVENT_ID)
+    modeRestoreListening = false
+end
+
+local function restoreModeOverlaps()
+    if WorldMap.isSuspended() then return end
+    local classic = NativeInterfaceSettings.isClassicUI()
+    for panel in pairs(panels) do
+        if panel._classicMode ~= classic then return end
+    end
+    local queued = {}
+    for panel in pairs(pendingModePanels) do
+        pendingModePanels[panel] = nil
+        if classic and loaded(panel) and not panel._nisHidden then queued[#queued + 1] = panel end
+    end
+    stopModeRestore()
+    table.sort(queued, function(a, b) return a._nisOrder < b._nisOrder end)
+    for _, panel in ipairs(queued) do
+        if not panel._nisGroup and not panel._nisNative then NisGroup.dockOverlapping(panel, true, false) end
+    end
+    for _, panel in ipairs(queued) do
+        local pending = panel._nisNativePending
+        if type(pending) == "table" and pending.selected and panel._nisGroup then NisGroup.select(panel) end
+    end
+end
+
+function NisGroup.modeChanged(panel, classic)
+    pendingModePanels[panel] = classic and true or nil
+    if next(pendingModePanels) == nil then
+        stopModeRestore()
+    elseif not modeRestoreListening then
+        Event.Logic.Subscribe(MODE_EVENT_ID, restoreModeOverlaps)
+        modeRestoreListening = true
+    end
+end
+
 -- Activation is not a layout gesture: it can group panels while locked.
-function NisGroup.dockOverlapping(source)
+function NisGroup.dockOverlapping(source, allowPending, notifyCallbacks)
     if
-        source._nisClassic
-        or source._nisGroup
+        source._nisGroup
         or source._nisNative
-        or source._nisNativePending
+        or (source._nisNativePending and not allowPending)
         or WorldMap.isSuspended()
         or not visible(source, true)
     then
@@ -331,7 +365,6 @@ function NisGroup.dockOverlapping(source)
     for target in pairs(panels) do
         if
             target ~= source
-            and not target._nisClassic
             and visible(target, true)
             and not target.dragState
             and not target._nisTabPress
@@ -351,7 +384,7 @@ function NisGroup.dockOverlapping(source)
             end
         end
     end
-    if best then return NisGroup.dock(source, best, true, true) end
+    if best then return NisGroup.dock(source, best, notifyCallbacks, true) end
     return false
 end
 
@@ -385,6 +418,7 @@ function NisGroup.unregister(panel)
     NisGroup.clearPanel(panel)
     NisGroup.undock(panel)
     panels[panel] = nil
+    NisGroup.modeChanged(panel, false)
 end
 
 function NisGroup.apply(panel, x, y, width, height, notifyCallbacks)
@@ -479,8 +513,7 @@ function NisGroup.restore(snapshot, notifyCallbacks)
             return false
         end
     end
-    local minWidth, minHeight, maxWidth, maxHeight = limits(snapshot.members)
-    if not minWidth then return false end
+    local minWidth, minHeight, maxWidth, maxHeight = limits()
     local width = math.max(minWidth, math.min(maxWidth, snapshot.width))
     local height = math.max(minHeight, math.min(maxHeight, snapshot.height))
     local x = math.max(0, math.min(snapshot.x, owner.parent.width - width))

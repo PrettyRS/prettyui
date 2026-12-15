@@ -122,7 +122,7 @@ local function resetHost()
     layers = {}
 end
 
-local parent = { id = "p" }
+local parent = Interfaces.component({ id = "p" })
 
 local failed = pcall(function() Dialog.new(nil, { title = "X" }) end)
 expectFalse(failed, "nil parent should error")
@@ -235,7 +235,7 @@ expect(Dialog.depth(parent), 0, "dismissAll empty")
 expectTrue(first.window.destroyed, "dismissAll destroys remaining")
 
 resetHost()
-local other = { id = "other" }
+local other = Interfaces.component({ id = "other" })
 Dialog.dismissAll(parent)
 Dialog.dismissAll(other)
 Dialog.new(parent, { title = "A" })

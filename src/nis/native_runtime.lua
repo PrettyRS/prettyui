@@ -1,8 +1,9 @@
 -- Owns native Logic/Draw subscriptions and restoration-batch timing.
 local WorldMap = require("src/core/world_map")
-local NativeInterfaceSettings = require("src/core/native_interface_settings")
+local Lifetime = require("src/core/component_lifetime")
 
 local NativeRuntime = {}
+local IDLE_AUDIT_TICKS = 8
 
 function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending, actions)
     local Runtime = { logicSequence = 0, restoringBatch = false }
@@ -18,7 +19,6 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
     local editingLocked = Host.editingLocked
     local tabOrigin = Host.tabOrigin
     local selectedFrame = Host.selectedFrame
-    local checkCapacity = Host.checkCapacity
     local validHost = Host.validHost
     local nativePage = View.nativePage
     local suspend = View.suspend
@@ -47,6 +47,66 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
             Event.Draw.Unsubscribe(EVENT_ID)
             subscribed = false
         end
+    end
+
+    local function visibleLayoutMatches(group)
+        local host = group.hosts[group.current]
+        local frame, chrome, content = host.frame, host.chrome, host.content
+        if
+            frame.x ~= chrome.x
+            or frame.y ~= chrome.y
+            or frame.width ~= chrome.width
+            or frame.height ~= chrome.height
+        then
+            return false
+        end
+        local panel = group.active or group.members[1]
+        local root, inset = panel.root, host.grouped and 0 or Host.HEIGHT
+        if
+            root.x ~= frame.x + content.x
+            or root.y ~= frame.y + content.y + inset
+            or root.width ~= content.width
+            or root.height ~= math.max(0, content.height - inset)
+        then
+            return false
+        end
+        if group.nativeRoots then
+            for _, saved in ipairs(group.nativeRoots) do
+                if saved.component.width < 0 or saved.component.height < 0 then return false end
+            end
+        end
+        if group.active then
+            for _, flag in ipairs(host.flags) do
+                if not flag.component.hidden then return false end
+            end
+            local artwork = group.artwork
+            if artwork and artwork.component[artwork.field] == artwork.original then return false end
+        end
+        return true
+    end
+
+    -- Observe visible changes every tick. Hidden copies and native anchors have
+    -- no complete change notification, so still audit the whole dock periodically.
+    local function idle(group)
+        if not group.nextAudit or Runtime.logicSequence >= group.nextAudit then return false end
+        if
+            group.pending
+            or group.nativeSort
+            or group.tabDrag
+            or group.dockPreview
+            or group.incomingPreview
+            or group.selectionHandoff
+            or group.split
+            or group.lockTransition
+            or group.transient
+            or group.paintPending
+            or group.needsConceal
+            or group.mapSelection
+            or group.failure
+        then
+            return false
+        end
+        return live(group) and not nativeRowChanged(group, true) and visibleLayoutMatches(group)
     end
 
     local function advanceSort(group)
@@ -114,7 +174,12 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
         if group.failure then error(group.failure) end
         align(group)
         if lockReflow or repainted or rootReflow or settledSort then raiseGroup(group) end
-        if changed or selectionChanged or settledSort then actions.saveGroup(group) end
+        if changed or selectionChanged or settledSort then
+            group.nextAudit = nil
+            actions.saveGroup(group)
+        else
+            group.nextAudit = Runtime.logicSequence + IDLE_AUDIT_TICKS
+        end
         if group.mapSelection then
             local panel = group.mapSelection
             group.mapSelection = nil
@@ -123,25 +188,24 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
     end
 
     local function updateGroup(group)
+        actions.syncLock(group)
         syncObservers(group)
         syncClientSort(group)
+        -- A retired handle in the idle probe needs a rebind, not a detach.
+        local readable, quiet = pcall(idle, group)
+        if readable and quiet then return end
         if group.nativeSort and (editingLocked(group) or group.nativeSort.mapCancelled) then
             finishNativeSort(group, nil, true)
         end
         local settledSort = advanceSort(group)
         if settledSort == nil then return end
-        -- A reservation reflow can temporarily shrink even visible
-        -- hosts. Preserve the whole group before discovery can mistake
-        -- an uncapturable row for a native tab split.
-        checkCapacity(group)
         local changed = reconcile(group)
         if changed == nil then
             suspend(group)
             return
         end
-        checkCapacity(group)
         for _, host in ipairs(group.hosts) do
-            if not validHost(group, host) then error("native host resized out of capacity or retired") end
+            if not validHost(group, host) then error("native host retired or changed topology") end
         end
         updateSelection(group, changed, settledSort)
     end
@@ -149,26 +213,15 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
     local function recoverGroup(group, problem)
         warn(problem)
         local members = { table.unpack(group.members) }
-        local remembered = group.capacityLost and {} or nil
-        if remembered then
-            for _, panel in ipairs(members) do
-                remembered[panel] = actions.remember(panel)
-            end
-        end
         for _, panel in ipairs(members) do
             actions.detach(panel)
         end
-        if not group.dead and #group.members == 0 then actions.finishGroup(group) end
-        if not remembered then return end
-        -- Release unsafe geometry, not logical membership. Native
-        -- layout owns when these named hosts have room again.
-        for _, panel in ipairs(members) do
-            if not panel._nisNative then
-                panel._nisNativePending = remembered[panel]
-                pending[panel] = 0
+        if not group.dead then
+            actions.finishGroup(group)
+            for _, panel in ipairs(members) do
+                if panel._nisNative and panel._nisNative.group == group then panel._nisNative = nil end
             end
         end
-        Runtime.start()
     end
 
     local function groupHidden(group)
@@ -178,20 +231,31 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
     end
 
     local function tickGroup(group)
-        if group.dead or #group.members == 0 then return end
+        if group.dead then return end
+        if #group.members == 0 then
+            actions.finishGroup(group)
+            return
+        end
+        local area = Lifetime.available(Lifetime.scope(group.area))
+        if not area then return recoverGroup(group, "native interface retired") end
+        group.area = area
+        for _, panel in ipairs(group.members) do
+            if not panel.root or not Lifetime.available(Lifetime.scope(panel.root)) then
+                return recoverGroup(group, "native panel retired")
+            end
+        end
         if groupHidden(group) then
             group.mapPaused = true
             suspend(group)
             return
         end
         group.mapPaused = nil
-        group.capacityLost = nil
         local ok, problem = pcall(updateGroup, group)
         if not ok then recoverGroup(group, problem) end
     end
 
     local function tick()
-        if WorldMap.isSuspended() or NativeInterfaceSettings.isClassicUI() then return end
+        if WorldMap.isSuspended() then return end
         Runtime.logicSequence = Runtime.logicSequence + 1
         -- Commit content visibility only after all due native members have rejoined.
         Runtime.restoringBatch = true
@@ -205,14 +269,15 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
                 pending[panel] = nil
             elseif
                 Runtime.logicSequence >= pending[panel]
-                and not panel._nisClassic
                 and not panel.dragState
                 and not panel._nisTabPress
                 and not (panel.resize and panel.resize.dragState)
             then
                 actions.restorePending(panel)
+                if panel._nisNative then panel._nisNative.group.nextAudit = nil end
             end
         end
+        actions.finishRestoreBatch()
         Runtime.restoringBatch = false
         Preview.validate()
         Runtime.stop()
@@ -226,20 +291,27 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
         local member = group.members[1]
         if group.dead or not member or group.mapPaused or member._nisTopLevelHidden then return end
         if not live(group) or group.area.visibleGlobal == false then return end
-        local ok, problem = pcall(syncClientSort, group)
-        if not ok then
-            group.failure = problem
-            return
+        if group.nativePress or group.nativeSort or group.pending or group.selectionHandoff then
+            local ok, problem = pcall(syncClientSort, group)
+            if not ok then
+                group.failure = problem
+                return
+            end
         end
         if group.nativeSort then
             syncObservers(group)
             presentNativeSort(group)
             return
         end
+        if group.paintPending then
+            if actions.sync(member) and selectedFrame(group) then raiseGroup(group) end
+            group.paintPending = nil
+            return
+        end
         local readOK, changed = pcall(nativeRowChanged, group)
         if not readOK then
             group.failure = changed
-        elseif group.paintPending or changed then
+        elseif changed then
             if actions.sync(member) and selectedFrame(group) then raiseGroup(group) end
             group.paintPending = nil
         elseif group.incomingPreview then
@@ -250,7 +322,7 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
     end
 
     local function beforeDraw()
-        if WorldMap.isSuspended() or NativeInterfaceSettings.isClassicUI() then return end
+        if WorldMap.isSuspended() then return end
         for index = #groups, 1, -1 do
             drawGroup(groups[index])
         end
@@ -258,15 +330,22 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
 
     function Runtime.start()
         if subscribed then return end
-        Event.Logic.Subscribe(EVENT_ID, function()
-            local ok, problem = pcall(tick)
-            Runtime.restoringBatch = false -- Also release the guard if a native getter throws.
-            if not ok then warn(problem) end
+        local ok, problem = pcall(function()
+            Event.Logic.Subscribe(EVENT_ID, function()
+                local ticked, failure = pcall(tick)
+                Runtime.restoringBatch = false -- Also release the guard if a native getter throws.
+                if not ticked then warn(failure) end
+            end)
+            Event.Draw.Subscribe(EVENT_ID, function()
+                local drawn, failure = pcall(beforeDraw)
+                if not drawn then warn(failure) end
+            end)
         end)
-        Event.Draw.Subscribe(EVENT_ID, function()
-            local ok, problem = pcall(beforeDraw)
-            if not ok then warn(problem) end
-        end)
+        if not ok then
+            pcall(function() Event.Logic.Unsubscribe(EVENT_ID) end)
+            pcall(function() Event.Draw.Unsubscribe(EVENT_ID) end)
+            error(problem, 0)
+        end
         subscribed = true
     end
 

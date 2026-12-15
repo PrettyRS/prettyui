@@ -47,7 +47,12 @@ package.loaded["src/core/scroll"] = {
 package.loaded["src/slider"] = emptyModule
 package.loaded["src/text_field"] = emptyModule
 package.loaded["src/tabs"] = emptyModule
-package.loaded["src/tooltip"] = emptyModule
+package.loaded["src/tooltip"] = {
+    getContext = function() end,
+    own = function() end,
+    releaseOwner = function() end,
+    destroyOwned = function() end,
+}
 package.loaded["src/core/wheel"] = emptyModule
 
 package.loaded["src/panel"] = nil
@@ -96,9 +101,5 @@ expect(
 )
 expect(panel.dockRowBackgrounds[1].widthAnchor, 1.0, "backdrop fills panel width")
 expect(panel.dockRowBackgrounds[1].movedToBack, true, "backdrop stays behind controls")
-
-local oldBackground = panel.dockRowBackgrounds[1]
-panel:RefreshRowBackgrounds()
-expect(oldBackground.destroyed, true, "refresh removes stale row backdrops")
 
 print("panel_row_background_test: ok")

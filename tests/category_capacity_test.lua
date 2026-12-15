@@ -44,9 +44,10 @@ local function host(interfaceID)
         end
     end
     function static:Subscribe(hook, name, callback)
-        self.subscriptions[hook] = callback or name
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][name] = callback
     end
-    function static:Unsubscribe(hook) self.subscriptions[hook] = nil end
+    function static:Unsubscribe(hook, name) self.subscriptions[hook][name] = nil end
     return static
 end
 
@@ -113,8 +114,11 @@ local function component(parent, categoryID, dynamicID, kind)
     function result:SetScrollPos(x, y)
         self.scrollX, self.scrollY = x, y
     end
-    function result:Subscribe(hook, name, callback) self.subscriptions[hook] = callback or name end
-    function result:Unsubscribe(hook) self.subscriptions[hook] = nil end
+    function result:Subscribe(hook, name, callback)
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][name] = callback
+    end
+    function result:Unsubscribe(hook, name) self.subscriptions[hook][name] = nil end
     function result.MoveToFront() end
     function result.MoveToBack() end
     function result:SetAssociatedObject(objectID) self.associatedObject = objectID end
@@ -162,7 +166,7 @@ ui = {
         GetComponent = function(_, interfaceID, staticID, categoryID, dynamicID)
             local static = namespaces[interfaceID] and namespaces[interfaceID][staticID]
             if not loaded[interfaceID] or not static then return nil end
-            if categoryID == nil then return static end
+            if categoryID == nil or (categoryID == -1 and dynamicID == -1) then return static end
             return static.registry[pair(categoryID, dynamicID)] or static.virtual[pair(categoryID, dynamicID)]
         end,
     },
@@ -219,13 +223,13 @@ local function testPopulatedHost()
             prettyui.NewComponent(ui.Text, row)
         end
         local button = prettyui.NewComponent(ui.Button, row)
-        button:Subscribe(ui.Hook.ONCLICK, function()
+        button:Subscribe(ui.Hook.ONCLICK, "consumer", function()
             if index == 1 then firstClick = true end
             if index == 250 then lastClick = true end
         end)
     end
-    rawRows[1].children[5].subscriptions[ui.Hook.ONCLICK]()
-    rawRows[250].children[5].subscriptions[ui.Hook.ONCLICK]()
+    rawRows[1].children[5].subscriptions[ui.Hook.ONCLICK].consumer()
+    rawRows[250].children[5].subscriptions[ui.Hook.ONCLICK].consumer()
     expect(firstClick, true, "first raw row remains clickable")
     expect(lastClick, true, "last raw row remains clickable")
     expect(rawRows[250].categoryID > 0, true, "raw rows cross category zero")
@@ -236,8 +240,8 @@ local function testPopulatedHost()
         choices[index] = { label = "Choice " .. index, value = index }
     end
     local checkbox = window:AddCheckboxButton(choices)
-    checkbox.items[1].row.subscriptions[ui.Hook.ONCLICK]()
-    checkbox.items[250].row.subscriptions[ui.Hook.ONCLICK]()
+    checkbox.items[1].row.subscriptions[ui.Hook.ONCLICK].prettyui_control()
+    checkbox.items[250].row.subscriptions[ui.Hook.ONCLICK].prettyui_control()
     expect(checkbox.items[1].selected, true, "first PrettyUI checkbox can be selected")
     expect(checkbox.items[250].selected, true, "last PrettyUI checkbox can be selected")
     expect(checkbox.items[250].row.categoryID > 0, true, "nested PrettyUI rows cross category zero")
@@ -247,7 +251,7 @@ local function testPopulatedHost()
 
     local view = prettyui.SimpleView.new(occupied, { categoryID = "auto", height = 200, width = 300 })
     local viewChoice = view:AddCheckboxButton({ { label = "Visible", value = 1 } })
-    viewChoice.items[1].row.subscriptions[ui.Hook.ONCLICK]()
+    viewChoice.items[1].row.subscriptions[ui.Hook.ONCLICK].prettyui_control()
     expect(viewChoice.items[1].selected, true, "simple view row can be selected")
     expect(viewChoice.items[1].row.categoryID > 0, true, "simple view rows receive allocated IDs")
     local panel = prettyui.Panel.new(occupied, { categoryID = "auto", width = 300, height = 200 })
@@ -605,7 +609,7 @@ do
             dragDrop = true,
         })
         expect(grid.dragCapture, nil, "ItemGrid capture remains lazy before drag")
-        grid.slots[1].root.subscriptions[ui.Hook.ONCLICK]()
+        grid.slots[1].root.subscriptions[ui.Hook.ONCLICK].prettyui_item_grid_drag()
         expect(grid.dragCapture.parent, overlay, "drag capture mounts under resolved overlay")
         expect(
             grid.dragCapture.categoryID > 0,
@@ -614,7 +618,7 @@ do
         )
         expect(grid.dragSprite.categoryID > 0, automatic, "floating item follows its logical owner")
         local capture = grid.dragCapture
-        grid.dragCapture.subscriptions[ui.Hook.ONRELEASE]()
+        grid.dragCapture.subscriptions[ui.Hook.ONRELEASE].prettyui_control()
         expect(capture.destroyed, true, "release tears down native drag capture")
         grid:Destroy()
     end
@@ -675,7 +679,7 @@ do
         expect(stillChrome[1], chrome[1], "shared dim retains native identity across policies")
         nextDialog.window:Close()
         expect(chrome[1].destroyed, nil, "shared chrome survives while another modal remains")
-        first.actionSlots[action1].button.root.subscriptions[ui.Hook.ONCLICK]()
+        first.actionSlots[action1].button.root.subscriptions[ui.Hook.ONCLICK].prettyui_control()
         expect(chrome[1].destroyed, true, "last modal destroys shared chrome")
     end
     Vector4 = savedVector
@@ -754,10 +758,12 @@ do
         text = "Tooltip under fallback walk",
     })
     fallbackTip:Show()
-    expect(fallbackTip.root.hidden, false, "Tooltip builds and shows under fallback walk with leaf controls")
+    expect(fallbackTip._parts, nil, "Tooltip does not read an unavailable native target")
+    ui.Interfaces.GetComponent = originalGetComponent
+    fallbackTip:Show()
+    expect(fallbackTip.root.hidden, false, "Tooltip builds once full native lookup is available")
     fallbackTip:Destroy()
     fallbackView:Destroy()
-    ui.Interfaces.GetComponent = originalGetComponent
 end
 
 print("category_capacity_test: ok")

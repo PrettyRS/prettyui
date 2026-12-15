@@ -3,7 +3,7 @@ local Palette = require("src/core/control_palette")
 local Wheel = require("src/core/wheel")
 local Components = require("src/core/components")
 local Tooltip = require("src/tooltip")
-local WorldMap = require("src/core/world_map")
+local Lifetime = require("src/core/component_lifetime")
 
 local KeybindField = {}
 KeybindField.__index = KeybindField
@@ -15,6 +15,16 @@ local CLEAR_INSET = 4
 local instances = {}
 local active, hovered
 local started = false
+
+local function nativeAvailable(component)
+    return component ~= nil and Lifetime.available(Lifetime.scope(component)) ~= nil
+end
+
+local function attempt(first, callback, ...)
+    local ok, failure = Components.tryCleanup(callback, ...)
+    if not ok and first == nil then return failure end
+    return first
+end
 
 local function copy(value)
     local result = {}
@@ -36,9 +46,10 @@ end
 
 local function available(field)
     return field
-        and field.root
         and not field.disabled
-        and ui.Interfaces:GetInterface(field.interfaceID) ~= nil
+        and nativeAvailable(field.root)
+        and field.input
+        and nativeAvailable(field.input.root)
         and field.root.visibleGlobal
 end
 
@@ -144,7 +155,7 @@ function KeybindField.getSize(options)
     return width, options and options.height or DEFAULT_HEIGHT
 end
 
-function KeybindField.new(parent, options)
+local function buildKeybindField(parent, options)
     options = options or {}
     local self = setmetatable({}, KeybindField)
     self.value = binding(options.value)
@@ -154,6 +165,7 @@ function KeybindField.new(parent, options)
     self.textColour = options.colour or options.color or Palette.TEXT
     self.interfaceID = parent.interfaceID
     self.root = Components.new(ui.Layer, parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     local width, height = KeybindField.getSize(options)
     self.root:SetSize(width, height, options.widthAnchor or 0, options.heightAnchor or 0)
@@ -233,7 +245,7 @@ function KeybindField.new(parent, options)
     end
 
     local function hover(_, x, y, repeated)
-        if self.disabled then return false end
+        if not available(self) or not nativeAvailable(self.clearSprite) or self.tooltip == nil then return false end
         hovered = self
         local clearHovered = overClear(x, y)
         if not self.hovered or self.clearHovered ~= clearHovered then
@@ -248,20 +260,22 @@ function KeybindField.new(parent, options)
         if not repeated then self.tooltip:Show() end
         return true
     end
-    self.input.root:Subscribe(ui.Hook.ONMOUSEOVER, hover)
-    self.input.root:Subscribe(
+    Components.subscribe(self.input.root, ui.Hook.ONMOUSEOVER, "prettyui_control", hover)
+    Components.subscribe(
+        self.input.root,
         ui.Hook.ONMOUSEREPEAT,
+        "prettyui_control",
         function(component, x, y)
             return hover(component, x, y, true)
         end
     )
-    self.input.root:Subscribe(ui.Hook.ONMOUSELEAVE, function()
+    Components.subscribe(self.input.root, ui.Hook.ONMOUSELEAVE, "prettyui_control", function()
         if hovered == self then hovered = nil end
         self.hovered, self.clearHovered = false, false
         self:_UpdateState()
         return true
     end)
-    self.input.root:Subscribe(ui.Hook.ONCLICK, function(_, x, y)
+    Components.subscribe(self.input.root, ui.Hook.ONCLICK, "prettyui_control", function(_, x, y)
         self:_Click(self.hovered and overClear(x, y))
         return true
     end)
@@ -271,9 +285,20 @@ function KeybindField.new(parent, options)
     return self
 end
 
+function KeybindField.new(parent, options)
+    return Components.withBatch(parent, function() return buildKeybindField(parent, options) end)
+end
+
 function KeybindField:_UpdateState()
-    if self.disabled or not self.hovered then self.tooltip:Hide() end
-    if not self.root or ui.Interfaces:GetInterface(self.interfaceID) == nil then return end
+    if self.tooltip and (self.disabled or not self.hovered) then self.tooltip:Hide() end
+    if not nativeAvailable(self.root) then return end
+    if
+        not nativeAvailable(self.label)
+        or not nativeAvailable(self.clearSprite)
+        or not nativeAvailable(self.focusOutline)
+    then
+        return
+    end
     self.label.content = KeybindField.FormatValue(self.pending or self.value)
     self.label.rgba = self.disabled and Palette.DISABLED_TEXT or self.textColour
     Components.setHidden(self.clearSprite, self.disabled or not self.hovered)
@@ -334,22 +359,28 @@ function KeybindField:SetDisabled(disabled)
         if hovered == self then hovered = nil end
         self.hovered, self.clearHovered = false, false
     end
-    self.input:SetDisabled(self.disabled)
+    if self.input and nativeAvailable(self.input.root) then self.input:SetDisabled(self.disabled) end
     self:_UpdateState()
 end
 
 function KeybindField:Destroy()
-    self:CancelListening()
+    Tooltip.releaseOwner(self)
+    local firstError = attempt(nil, self.CancelListening, self)
     if hovered == self then hovered = nil end
     instances[self] = nil
-    Tooltip.unregisterContext(self.root)
-    self.input:Destroy()
+    if self.root then firstError = attempt(firstError, Tooltip.unregisterContext, self.root) end
+    if self.input then
+        firstError = attempt(firstError, self.input.Destroy, self.input)
+        self.input = nil
+    end
     if self.root then
-        WorldMap.untrack(self.root)
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        firstError = attempt(firstError, Components.destroy, self.root, self.interfaceID)
         self.root = nil
     end
-    if next(instances) == nil then stopEvents() end
+    self.onChange = nil
+    self.defaultValue = nil
+    if next(instances) == nil then firstError = attempt(firstError, stopEvents) end
+    if firstError ~= nil then error(firstError, 0) end
 end
 
 function KeybindField.Shutdown()

@@ -52,10 +52,10 @@ local function component(parent, categoryID, dynamicID)
     end
     function value:Subscribe(hook, name, callback)
         self.subscriptions[hook] = self.subscriptions[hook] or {}
-        self.subscriptions[hook][callback and name or "default"] = callback or name
+        self.subscriptions[hook][name] = callback
     end
     function value:Unsubscribe(hook, name)
-        if self.subscriptions[hook] then self.subscriptions[hook][name or "default"] = nil end
+        if self.subscriptions[hook] then self.subscriptions[hook][name] = nil end
     end
     function value:Fire(hook, ...)
         for _, callback in pairs(self.subscriptions[hook] or {}) do

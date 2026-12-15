@@ -3,7 +3,7 @@ local Tooltip = require("src/tooltip")
 local Wheel = require("src/core/wheel")
 local clamp = require("src/core/math").clamp
 local Components = require("src/core/components")
-local WorldMap = require("src/core/world_map")
+local Lifetime = require("src/core/component_lifetime")
 
 local ItemSlot = {}
 ItemSlot.__index = ItemSlot
@@ -49,7 +49,7 @@ function ItemSlot:_UpdateDisabled()
 end
 
 function ItemSlot:_CreateItemSprite()
-    if self.item then self.item:Destroy() end
+    if self.item then Components.destroy(self.item, self.interfaceID) end
     self.item = nil
     local id = objectID(self.object)
     if id == nil then
@@ -97,7 +97,7 @@ function ItemSlot:_ShowDragItem()
 end
 
 function ItemSlot:_HideDragItem()
-    if self.dragItem and ui.Interfaces:GetInterface(self.interfaceID) ~= nil then
+    if self.dragItem and Lifetime.available(Lifetime.scope(self.dragItem)) then
         Components.setHidden(self.dragItem, true)
     end
 end
@@ -112,7 +112,7 @@ function ItemSlot:_UpdateTooltip()
     end
 end
 
-function ItemSlot.new(parent, object, options)
+local function buildItemSlot(parent, object, options)
     options = options or {}
 
     local self = setmetatable({}, ItemSlot)
@@ -130,6 +130,7 @@ function ItemSlot.new(parent, object, options)
 
     self.interfaceID = parent.interfaceID
     self.root = Components.new(ui.Layer, parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(SLOT_SIZE, SLOT_SIZE)
     self.root.clickthrough = options.clickthrough ~= false
@@ -154,6 +155,10 @@ function ItemSlot.new(parent, object, options)
 
     self:_UpdateTooltip()
     return self
+end
+
+function ItemSlot.new(parent, object, options)
+    return Components.withBatch(parent, function() return buildItemSlot(parent, object, options) end)
 end
 
 function ItemSlot:SetObject(object, quantity)
@@ -182,21 +187,26 @@ function ItemSlot:SetTooltip(value)
 end
 
 function ItemSlot:Destroy()
+    Tooltip.releaseOwner(self)
+    local firstError
     if self.tooltip then
-        self.tooltip:Destroy()
+        local tooltip = self.tooltip
         self.tooltip = nil
+        local ok, err = pcall(tooltip.Destroy, tooltip)
+        if not ok then firstError = err end
     end
     if self.root then
-        WorldMap.untrack(self.root)
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        local ok, err = pcall(Components.destroy, self.root, self.interfaceID)
+        if not ok and firstError == nil then firstError = err end
         self.root = nil
-        self.background = nil
-        self.item = nil
-        self.dragItem = nil
-        self.disabledOverlay = nil
-        self.parent = nil
-        self.onObjectChange = nil
     end
+    self.background = nil
+    self.item = nil
+    self.dragItem = nil
+    self.disabledOverlay = nil
+    self.parent = nil
+    self.onObjectChange = nil
+    if firstError ~= nil then error(firstError, 0) end
 end
 
 return ItemSlot

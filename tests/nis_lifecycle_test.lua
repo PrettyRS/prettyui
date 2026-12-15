@@ -190,3 +190,73 @@ run("wrapping reflows following rows and scrolling without rebuilding", function
     f.expect(title.height, 28, "widening unwraps title")
     f.expect(panel.content, content, "reflow retains mounted controls")
 end)
+
+run("plugin-owned RibbonButton remounts and toggles one reusable NisPanel", function(f)
+    config.Cursor.CURSOR_OPEN = { id = 7 }
+    local SimpleView = require("src/simple_view")
+    local contentView, panel, toggleButton
+    local builds = 0
+    local function ensurePanel()
+        if panel then return panel, false end
+        panel = f.NisPanel.new(f.parent, {
+            id = "consumer:panel",
+            active = false,
+            toggleButton = toggleButton,
+            buildContent = function(owner)
+                builds = builds + 1
+                owner:AddText("Panel content")
+            end,
+        })
+        f.panels[#f.panels + 1] = panel
+        return panel, true
+    end
+    local function togglePanel()
+        local current, created = ensurePanel()
+        if created or not current:IsActive() then
+            current:Show()
+        else
+            current:Hide()
+        end
+    end
+    local function mount(event)
+        if contentView then contentView:Destroy() end
+        contentView = SimpleView.new(event.component, {
+            width = 0,
+            height = 0,
+            widthAnchor = 1,
+            heightAnchor = 1,
+        })
+        toggleButton = contentView:AddRibbonButton(9001, togglePanel, { tooltip = "Toggle panel" })
+        if panel then panel:SetToggleButton(toggleButton) end
+    end
+    Event.ContentLayerReady.Subscribe("consumer-content", mount)
+    local firstParent = f.component(f.parent, "native-content-layer")
+    firstParent:SetSize(300, 400)
+    f:emit("ContentLayerReady", { component = firstParent })
+    local firstView, firstButton = contentView, toggleButton
+    assert(not toggleButton.active, "launcher starts inactive before lazy panel construction")
+    f.fire(toggleButton.root, ui.Hook.ONCLICK)
+    assert(panel:IsActive() and panel.content and toggleButton.active and builds == 1)
+    f.fire(toggleButton.root, ui.Hook.ONCLICK)
+    assert(not panel:IsActive() and panel.content == nil and not toggleButton.active)
+    f.fire(toggleButton.root, ui.Hook.ONCLICK)
+    assert(panel:IsActive() and toggleButton.active and builds == 2)
+
+    local replacementParent = f.component(f.parent, "replacement-content-layer")
+    replacementParent:SetSize(300, 400)
+    f:emit("ContentLayerReady", { component = replacementParent })
+    f.expect(firstView.root, nil, "native layer remount destroys the old owned view")
+    f.expect(firstButton.root, nil, "native layer remount destroys the old launcher")
+    assert(toggleButton.active, "replacement launcher reflects the open panel")
+    f.expect(firstParent.destroyed, nil, "native layer remount preserves the client parent")
+    f.fire(toggleButton.root, ui.Hook.ONCLICK)
+    assert(not panel:IsActive() and not toggleButton.active, "replacement launcher toggles the same panel")
+
+    Event.ContentLayerReady.Unsubscribe("consumer-content")
+    contentView:Destroy()
+    contentView = nil
+    panel:Destroy()
+    panel = nil
+    f.expect(f.events.ContentLayerReady["consumer-content"], nil, "shutdown unsubscribes native content mount")
+    f.expect(replacementParent.destroyed, nil, "shutdown preserves the client-owned parent")
+end)

@@ -30,8 +30,11 @@ end
 function Component:SetHeight(height) self._height = height end
 function Component.SetScrollSize() end
 function Component.SetScrollPos() end
-function Component.Subscribe() end
-function Component.Unsubscribe() end
+function Component:Subscribe(hook, key, callback)
+    self.subscriptions[hook] = self.subscriptions[hook] or {}
+    self.subscriptions[hook][key] = callback
+end
+function Component:Unsubscribe(hook, key) self.subscriptions[hook][key] = nil end
 function Component.MoveToBack() end
 function Component.MoveToFront() end
 function Component:Destroy() self.destroyed = true end
@@ -46,6 +49,7 @@ local function component(parent, categoryID, dynamicID)
     local value = setmetatable({
         parent = parent,
         hidden = false,
+        subscriptions = {},
         _x = 0,
         _y = 0,
         _xAnchor = 0,
@@ -69,6 +73,7 @@ ui = {
         ONHOLD = 5,
         ONDRAG = 6,
         ONDRAGCOMPLETE = 7,
+        ONSCROLLWHEEL = 8,
     },
 }
 config = { Cursor = { CURSOR_BLANK = 0 } }
@@ -89,6 +94,9 @@ package.loaded["src/tooltip"] = {
     bind = function() end,
     unbind = function() end,
     getContext = function(collection) return contexts[collection] end,
+    own = function() end,
+    releaseOwner = function() end,
+    destroyOwned = function() end,
 }
 package.loaded["src/core/wheel"] = { bind = function() end }
 package.loaded["src/core/cursor"] = { apply = function() end }

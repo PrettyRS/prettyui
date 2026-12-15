@@ -1,7 +1,9 @@
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local Cursor = require("src/core/cursor")
 local Sprites = require("src/core/sprites")
 local Tooltip = require("src/tooltip")
+local Trace = require("src/nis/dock_trace")
 
 local NisTabs = {}
 NisTabs.__index = NisTabs
@@ -13,9 +15,29 @@ local CORNER = 4
 local ICON = 24
 local NAV_WIDTH = 8
 
-local function sprite(view, parent, spriteID, opaque)
+local function sprite(view, parent, spriteID, opaque, iconPanel)
     local part = Components.new(ui.Sprite, parent)
-    part.sprite = spriteID
+    if iconPanel and Trace.enabled(view.panel, iconPanel) then
+        local ok, problem = pcall(function()
+            part.sprite = spriteID
+        end)
+        if not ok then
+            Trace.log(
+                "tab-icon-assignment-failed",
+                "owner",
+                Trace.panel(view.panel),
+                "member",
+                Trace.panel(iconPanel),
+                "icon",
+                spriteID,
+                "error",
+                problem
+            )
+            error(problem, 0)
+        end
+    else
+        part.sprite = spriteID
+    end
     part.clickthrough = true
     part.alpha = opaque and 1 or view.alpha
     if not opaque then view.visuals[#view.visuals + 1] = part end
@@ -23,7 +45,11 @@ local function sprite(view, parent, spriteID, opaque)
 end
 
 local function loaded(view)
-    return view.root ~= nil and ui.Interfaces:GetInterface(view.interfaceID) ~= nil
+    return view.root ~= nil
+        and Lifetime.available(Lifetime.scope(view.root)) ~= nil
+        and view.panel ~= nil
+        and view.panel.root ~= nil
+        and Lifetime.available(Lifetime.scope(view.panel.root)) ~= nil
 end
 
 local function tabText(panel)
@@ -37,7 +63,7 @@ function Tab:Release()
     if self.tooltipAttachment then self.tooltipAttachment:Hide() end
     Tooltip.unbind(self, "tooltipAttachment")
     if self.hit then
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.hit:Destroy() end
+        Components.destroy(self.hit, self.interfaceID)
         self.hit = nil
     end
     self.retained, self.dragOwner = nil, nil
@@ -50,7 +76,6 @@ local function discardTab(tab)
 end
 
 local function clearTabs(view, preserveInputs)
-    local isLoaded = loaded(view)
     if not preserveInputs then
         for _, tab in ipairs(view.tabs) do
             discardTab(tab)
@@ -58,11 +83,11 @@ local function clearTabs(view, preserveInputs)
     end
     view.tabs = {}
     if view.parts then
-        if isLoaded then view.parts:Destroy() end
+        Components.destroy(view.parts, view.interfaceID)
         view.parts = nil
     end
     for _, item in ipairs(view.navigationHits) do
-        if isLoaded then item.component:Destroy() end
+        Components.destroy(item.component, view.interfaceID)
     end
     view.navigationHits = {}
     view.visuals = {}
@@ -94,7 +119,7 @@ local function makeTab(view, panel, x, selected, preview, previousTabs)
     tab.background:SetSize(NisTabs.WIDTH, NisTabs.HEIGHT)
     -- Native getters expose the resolved sprite, not the plugin resource wrapper.
     tab.icon = panel.tabIcon
-    tab.iconSprite = sprite(view, visual, panel.tabIcon, true)
+    tab.iconSprite = sprite(view, visual, panel.tabIcon, true, panel)
     tab.iconSprite:SetPos((NisTabs.WIDTH - ICON) / 2, 2)
     tab.iconSprite:SetSize(ICON, ICON)
     tab.seam = sprite(view, visual, Sprites.NIS_PANEL.tabBarTile)
@@ -113,7 +138,7 @@ local function makeTab(view, panel, x, selected, preview, previousTabs)
         -- Lua owns the gesture, as for header dragging and resize handles.
         -- Native self-dragging would also move/hide this capture component.
         Cursor.apply(tab.hit, nil, false)
-        tab.hit:Subscribe(ui.Hook.ONCLICK, function(component, px, py)
+        Components.subscribe(tab.hit, ui.Hook.ONCLICK, "prettyui_control", function(component, px, py)
             local actor = tab.dragOwner or view.panel
             if not actor.locked then
                 actor:_BeginNisTabDrag(panel, component, px, py, tab)
@@ -126,24 +151,25 @@ local function makeTab(view, panel, x, selected, preview, previousTabs)
             if actor then actor:_MoveNisTabDrag(component, px, py) end
             return false
         end
-        tab.hit:Subscribe(ui.Hook.ONHOLD, move)
-        tab.hit:Subscribe(ui.Hook.ONDRAG, move)
+        Components.subscribe(tab.hit, ui.Hook.ONHOLD, "prettyui_control", move)
+        Components.subscribe(tab.hit, ui.Hook.ONDRAG, "prettyui_control", move)
         local function release(component, px, py)
             local actor = tab.dragOwner or view.panel
             if actor then actor:_StopNisTabDrag(component, px, py) end
             return false
         end
-        tab.hit:Subscribe(ui.Hook.ONRELEASE, release)
-        tab.hit:Subscribe(
+        Components.subscribe(tab.hit, ui.Hook.ONRELEASE, "prettyui_control", release)
+        Components.subscribe(
+            tab.hit,
             ui.Hook.ONDRAGCOMPLETE,
+            "prettyui_control",
             function(component, _, px, py)
                 return release(component, px, py)
             end
         )
         Tooltip.bind(tab, tab.hit, view.panel.parent, {
             text = tabText(panel),
-            placement = "above",
-            placementFallback = false,
+            _nisTab = true,
         }, "tooltipAttachment")
     end
     view.tabs[#view.tabs + 1] = tab
@@ -163,7 +189,7 @@ local function navigation(view, x, text, action)
     Components.setHidden(hit, true)
     hit.enabled = false
     Cursor.apply(hit, nil, false)
-    hit:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(hit, ui.Hook.ONCLICK, "prettyui_control", function()
         action()
         return false
     end)
@@ -183,7 +209,7 @@ function NisTabs.new(panel)
     self.root = Components.new(ui.Layer, panel.parent, {
         _categoryPolicy = Components.policyOf(panel.root),
     })
-    self.root:SetPos(panel.root.x + CORNER, panel.root.y + (panel.locked and 0 or 12) + CORNER)
+    self.root:SetPos(panel.root.x + CORNER, panel.root.y + panel:_HeaderHeight() + CORNER)
     self.root:SetSize(math.max(0, panel.root.width - CORNER * 2), NisTabs.HEIGHT)
     self.root.clickthrough = true
     self.root.alpha = 1
@@ -191,11 +217,35 @@ function NisTabs.new(panel)
     return self
 end
 
+local function syncTooltips(tabs, visible)
+    for _, tab in ipairs(tabs) do
+        local tooltip = tab.tooltipAttachment
+        if tooltip then
+            if visible and not tab.retained then
+                tooltip:_RefreshIfVisible()
+            else
+                tooltip:Hide()
+            end
+        end
+    end
+end
+
+local function syncHit(hit, x, y, height, visible)
+    if hit.x ~= x or hit.y ~= y then hit:SetPos(x, y) end
+    if hit.height ~= height then hit:SetHeight(height) end
+    Components.setHidden(hit, not visible)
+    hit.enabled = visible
+    if visible then hit:MoveToFront() end
+end
+
 function NisTabs:Sync(hidden)
-    if not loaded(self) then return end
+    if not loaded(self) then
+        syncTooltips(self.tabs, false)
+        return
+    end
     local root = self.panel.root
     local x = root.x + CORNER
-    local y = root.y + (self.panel.locked and 0 or 12) + CORNER
+    local y = root.y + self.panel:_HeaderHeight() + CORNER
     if self.root.x ~= x or self.root.y ~= y then self.root:SetPos(x, y) end
     local width = math.max(0, root.width - CORNER * 2)
     if not hidden and self.parts and self.bandWidth ~= width then
@@ -203,26 +253,21 @@ function NisTabs:Sync(hidden)
         self:Refresh(self.members, self.active, self.previewPanel)
         return
     end
-    if self.root.width ~= width then self.root:SetSize(width, NisTabs.HEIGHT) end
-    local visible = self.visible == true and not hidden and root.hidden ~= true
+    local height = math.max(0, math.min(NisTabs.HEIGHT, root.y + root.height - y))
+    if self.root.width ~= width or self.root.height ~= height then self.root:SetSize(width, height) end
+    local visible = self.visible == true and not hidden and root.hidden ~= true and root.visibleGlobal ~= false
     Components.setHidden(self.root, not visible)
     if visible then self.root:MoveToFront() end
     for _, tab in ipairs(self.tabs) do
         local hit = tab.hit
         if hit and not tab.retained then
-            if hit.x ~= x + tab.x or hit.y ~= y then hit:SetPos(x + tab.x, y) end
-            Components.setHidden(hit, not visible)
-            hit.enabled = visible
-            if visible then hit:MoveToFront() end
+            syncHit(hit, x + tab.x, y, height, visible)
         end
     end
     for _, item in ipairs(self.navigationHits) do
-        local hit = item.component
-        if hit.x ~= x + item.x or hit.y ~= y then hit:SetPos(x + item.x, y) end
-        Components.setHidden(hit, not visible)
-        hit.enabled = visible
-        if visible then hit:MoveToFront() end
+        syncHit(item.component, x + item.x, y, height, visible)
     end
+    syncTooltips(self.tabs, visible)
 end
 
 -- Coordinates are in the panel's native parent's space. The invisible band is
@@ -231,11 +276,11 @@ function NisTabs:Contains(parentX, parentY)
     if not loaded(self) or self.panel.root.hidden == true then return false end
     local root = self.panel.root
     local left = root.x + CORNER
-    local top = root.y + (self.panel.locked and 0 or 12) + CORNER
+    local top = root.y + self.panel:_HeaderHeight() + CORNER
     return parentX >= left
         and parentX < left + root.width - CORNER * 2
         and parentY >= top
-        and parentY < top + NisTabs.HEIGHT
+        and parentY < math.min(top + NisTabs.HEIGHT, root.y + root.height)
 end
 
 -- Drag retention ends at the last tab or navigation control; docking uses the full strip.
@@ -430,7 +475,10 @@ end
 
 local function releasePreviousTabs(previousTabs)
     for _, tab in ipairs(previousTabs) do
-        if not tab.reused and not tab.retained then tab:Release() end
+        if not tab.reused then
+            if tab.retained and tab.tooltipAttachment then tab.tooltipAttachment:Hide() end
+            if not tab.retained then tab:Release() end
+        end
         tab.reused = nil
     end
 end
@@ -457,7 +505,7 @@ function NisTabs:Refresh(members, active, previewPanel)
     active = active or members[1]
     local root = self.panel.root
     local bandWidth = math.max(0, root.width - CORNER * 2)
-    local bandY = (self.panel.locked and 0 or 12) + CORNER
+    local bandY = self.panel:_HeaderHeight() + CORNER
     if visible and sameStrip(self, members, active, previewPanel, bandWidth, bandY) then
         self:Sync(root.hidden == true)
         return
@@ -522,7 +570,7 @@ end
 function NisTabs:Destroy()
     clearTabs(self)
     if self.root then
-        if loaded(self) then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
     end
     self.panel = nil

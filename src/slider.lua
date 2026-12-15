@@ -5,8 +5,8 @@ local Sprites = require("src/core/sprites")
 local Tooltip = require("src/tooltip")
 local Wheel = require("src/core/wheel")
 local InterfaceMouse = require("src/core/mouse")
+local Lifetime = require("src/core/component_lifetime")
 local Scroll = require("src/core/scroll")
-local WorldMap = require("src/core/world_map")
 
 local Slider = {}
 Slider.__index = Slider
@@ -68,6 +68,7 @@ function Slider.new(parent, options)
 
     self.interfaceID = parent.interfaceID
     self.root = Components.new(ui.Layer, parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(options.width or requestedWidth, HEIGHT, options.widthAnchor or 0)
     self.root.clickthrough = false
@@ -127,7 +128,7 @@ function Slider.new(parent, options)
     self:_BindButton(self.decrease, -1)
     self:_BindButton(self.increase, 1)
 
-    self.track:Subscribe(ui.Hook.ONCLICK, function(_, clickX)
+    Components.subscribe(self.track, ui.Hook.ONCLICK, "prettyui_control", function(_, clickX)
         if self.disabled then return false end
         local travel = math.max(1, self.track.width - THUMB_WIDTH)
         local ratio = clamp((clickX - THUMB_WIDTH / 2) / travel, 0, 1)
@@ -135,17 +136,17 @@ function Slider.new(parent, options)
         return false
     end)
 
-    self.thumbDrag:Subscribe(ui.Hook.ONMOUSEOVER, function()
+    Components.subscribe(self.thumbDrag, ui.Hook.ONMOUSEOVER, "prettyui_control", function()
         self.thumbHovered = true
         self:_UpdateState()
         return true
     end)
-    self.thumbDrag:Subscribe(ui.Hook.ONMOUSELEAVE, function()
+    Components.subscribe(self.thumbDrag, ui.Hook.ONMOUSELEAVE, "prettyui_control", function()
         self.thumbHovered = false
         self:_UpdateState()
         return true
     end)
-    self.thumbDrag:Subscribe(ui.Hook.ONCLICK, function(component, x, y)
+    Components.subscribe(self.thumbDrag, ui.Hook.ONCLICK, "prettyui_control", function(component, x, y)
         if self.disabled then return false end
         InterfaceMouse.BeginCapture(component)
         local mouse = InterfaceMouse.GetPosition(component, x, y)
@@ -157,24 +158,38 @@ function Slider.new(parent, options)
         self:_UpdateState()
         return false
     end)
-    self.thumbDrag:Subscribe(
+    Components.subscribe(
+        self.thumbDrag,
         ui.Hook.ONHOLD,
+        "prettyui_control",
         function(component, x, y)
             return self:_UpdateDrag(component, x, y)
         end
     )
-    self.thumbDrag:Subscribe(
+    Components.subscribe(
+        self.thumbDrag,
         ui.Hook.ONDRAG,
+        "prettyui_control",
         function(component, x, y)
             return self:_UpdateDrag(component, x, y)
         end
     )
-    self.thumbDrag:Subscribe(ui.Hook.ONRELEASE, function()
-        return self:_StopDrag()
-    end)
-    self.thumbDrag:Subscribe(ui.Hook.ONDRAGCOMPLETE, function()
-        return self:_StopDrag()
-    end)
+    Components.subscribe(
+        self.thumbDrag,
+        ui.Hook.ONRELEASE,
+        "prettyui_control",
+        function()
+            return self:_StopDrag()
+        end
+    )
+    Components.subscribe(
+        self.thumbDrag,
+        ui.Hook.ONDRAGCOMPLETE,
+        "prettyui_control",
+        function()
+            return self:_StopDrag()
+        end
+    )
 
     self:SetValue(options.value == nil and self.min or options.value, false)
     self:SetDisabled(self.disabled)
@@ -191,18 +206,18 @@ function Slider:_BindButton(component, direction)
     else
         self.increaseState = state
     end
-    component:Subscribe(ui.Hook.ONMOUSEOVER, function()
+    Components.subscribe(component, ui.Hook.ONMOUSEOVER, "prettyui_control", function()
         state.hovered = true
         self:_UpdateState()
         return true
     end)
-    component:Subscribe(ui.Hook.ONMOUSELEAVE, function()
+    Components.subscribe(component, ui.Hook.ONMOUSELEAVE, "prettyui_control", function()
         state.hovered = false
         state.pressed = false
         self:_UpdateState()
         return true
     end)
-    component:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(component, ui.Hook.ONCLICK, "prettyui_control", function()
         if
             self.disabled
             or (direction < 0 and self.value <= self.min)
@@ -214,7 +229,7 @@ function Slider:_BindButton(component, direction)
         self:SetValue(self.value + direction * self.step)
         return false
     end)
-    component:Subscribe(ui.Hook.ONRELEASE, function()
+    Components.subscribe(component, ui.Hook.ONRELEASE, "prettyui_control", function()
         state.pressed = false
         self:_UpdateState()
         return false
@@ -306,7 +321,7 @@ function Slider:_StopDrag()
     self.dragStart = nil
     self.thumbPressed = false
     self.thumbHovered = false
-    if self.root and self.thumbDrag and ui.Interfaces:GetInterface(self.interfaceID) ~= nil then
+    if self.root and self.thumbDrag and Lifetime.available(Lifetime.scope(self.root)) then
         self:_LayoutThumbDrag()
         self:_UpdateState()
     end
@@ -351,16 +366,14 @@ function Slider:Destroy()
         self.widthScroll = nil
     end
     self:_StopDrag()
+    Tooltip.releaseOwner(self)
     Tooltip.unbind(self)
-    local loaded = ui.Interfaces:GetInterface(self.interfaceID) ~= nil
     if self.thumbDrag then
-        WorldMap.untrack(self.thumbDrag)
-        if loaded then self.thumbDrag:Destroy() end
+        Components.destroy(self.thumbDrag, self.interfaceID)
         self.thumbDrag = nil
     end
     if self.root then
-        WorldMap.untrack(self.root)
-        if loaded then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
     end
     self.parent = nil

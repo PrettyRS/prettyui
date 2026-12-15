@@ -212,6 +212,11 @@ end
 
 local function arrow(view, right)
     local sprite = Components.new(ui.Sprite, view.host.chrome, { _categoryPolicy = "auto" })
+    if right then
+        view.rightArrow = sprite
+    else
+        view.leftArrow = sprite
+    end
     sprite.spriteID = id.Sprite.RS3_BTN_CHILD_TAB_SCROLL_SML_4
     sprite.isFlippedHorizontally = right
     sprite:SetSize(GUTTER, 18)
@@ -220,10 +225,15 @@ local function arrow(view, right)
     local hit = Components.new(ui.Layer, view.host.area or view.area, {
         _categoryPolicy = Components.policyOf(view.host.chrome),
     })
+    if right then
+        view.rightHit = hit
+    else
+        view.leftHit = hit
+    end
     hit:SetSize(GUTTER, HEIGHT)
     hit.clickthrough, hit.enabled = false, false
     visible(hit, false)
-    hit:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(hit, ui.Hook.ONCLICK, "prettyui_control", function()
         if
             view.shown
             and view.clickEnabled
@@ -234,13 +244,21 @@ local function arrow(view, right)
         end
         return false
     end)
-    return sprite, hit
 end
 
 local function ensureArrows(view)
-    if view.leftArrow then return end
-    view.leftArrow, view.leftHit = arrow(view, false)
-    view.rightArrow, view.rightHit = arrow(view, true)
+    if view.leftHit and view.rightHit then return end
+    local ok, problem = pcall(function()
+        arrow(view, false)
+        arrow(view, true)
+    end)
+    if ok then return end
+    pcall(Components.destroy, view.leftHit, view.areaInterfaceID)
+    pcall(Components.destroy, view.rightHit, view.areaInterfaceID)
+    pcall(Components.destroy, view.leftArrow, view.chromeInterfaceID)
+    pcall(Components.destroy, view.rightArrow, view.chromeInterfaceID)
+    view.leftHit, view.rightHit, view.leftArrow, view.rightArrow = nil, nil, nil, nil
+    error(problem, 0)
 end
 
 function Overflow.width(host, total)
@@ -253,6 +271,8 @@ function Overflow.new(host, area, onScroll)
     local self = setmetatable({
         host = host,
         area = area,
+        areaInterfaceID = area.interfaceID,
+        chromeInterfaceID = host.chrome.interfaceID,
         onScroll = onScroll,
         scrollX = host.grouped and (host.tabs.scrollX or 0) or 0,
         maxScroll = 0,
@@ -382,24 +402,35 @@ function Overflow:Restore()
     end
     if self.host.manageNative ~= false then restoreControls(self) end
     self.tabState, self.controlsState = nil, nil
-    self:Hide()
+    if
+        self.leftHit
+        and loaded(self.leftHit)
+        and loaded(self.rightHit)
+        and loaded(self.leftArrow)
+        and loaded(self.rightArrow)
+    then
+        self:Hide()
+    else
+        self.shown = false
+    end
 end
 
 function Overflow:Destroy()
-    self:Restore()
-    if self.leftHit then
-        if loaded(self.area) then
-            if loaded(self.leftHit) then self.leftHit:Destroy() end
-            if loaded(self.rightHit) then self.rightHit:Destroy() end
-        end
-        self.leftHit, self.rightHit = nil, nil
+    if not self.host then return end
+    local ok, failed = pcall(self.Restore, self)
+    if ok then failed = nil end
+    local function release(component, interfaceID)
+        local released, problem = pcall(Components.destroy, component, interfaceID)
+        if not released then failed = failed or problem end
     end
-    if self.viewport and loaded(self.host.chrome) then
-        if self.leftArrow and loaded(self.leftArrow) then self.leftArrow:Destroy() end
-        if self.rightArrow and loaded(self.rightArrow) then self.rightArrow:Destroy() end
-        if loaded(self.viewport) then self.viewport:Destroy() end
-    end
-    self.leftArrow, self.rightArrow, self.viewport = nil, nil, nil
+    release(self.leftHit, self.areaInterfaceID)
+    release(self.rightHit, self.areaInterfaceID)
+    release(self.leftArrow, self.chromeInterfaceID)
+    release(self.rightArrow, self.chromeInterfaceID)
+    release(self.viewport, self.chromeInterfaceID)
+    self.leftHit, self.rightHit, self.leftArrow, self.rightArrow, self.viewport = nil, nil, nil, nil, nil
+    self.onScroll, self.host, self.area = nil, nil, nil
+    if failed then error(failed, 0) end
 end
 
 return Overflow

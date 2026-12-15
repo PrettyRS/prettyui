@@ -62,88 +62,22 @@ local function unpositioned(f, options)
     return panel
 end
 
-local function ribbonScene(f)
-    config.Cursor.CURSOR_OPEN = { id = 7 }
-    local scene = nativeScene(f)
-    local ribbon = require("src/ribbon_bar")
-    ribbon.Start()
-    return require("src/settings"), scene, ribbon
-end
-
-for _, case in ipairs({
-    { edge = "left", x = 50, y = 150 },
-    { edge = "right", x = 650, y = 150 },
-    { edge = "top", x = 350, y = 50 },
-}) do
-    run("omitted geometry opens beside the " .. case.edge .. " ribbon", function(f)
-        local settings = ribbonScene(f)
-        settings.set("ribbonBarPosition", case.edge)
-        local panel = unpositioned(f, {
-            buildContent = function(owner)
-                rect(owner.root, case.x, case.y, 300, 400)
-                owner:AddText("Default geometry")
-            end,
-        })
-        rect(panel.root, case.x, case.y, 300, 400)
-        assert(panel.content ~= nil and not panel.root.hidden)
-    end)
-end
-
-run("first ribbon enable uses the current edge even after an unopened panel restarts", function(f)
-    local settings, scene, ribbon = ribbonScene(f)
-    settings.set("ribbonBarPosition", "left")
-    local panel = unpositioned(f, { id = "deferred", active = false, tabIcon = 830011 })
-    assert(panel.content == nil)
-    panel:Destroy()
-    ribbon.Shutdown()
-    f:restart()
-    ribbon = require("src/ribbon_bar")
-    ribbon.Start()
-    panel = unpositioned(f, { id = "deferred", tabIcon = 830011 })
-    assert(not panel:IsActive(), "restart must preserve the unopened state")
-    settings.set("ribbonBarPosition", "right")
-    settings.set("ribbonBarAutoHide", true)
-    for _ = 1, 8 do
-        f:emit("Logic")
-    end
-    local function findButton(node)
-        if node.spriteID == panel.tabIcon then return node.parent end
-        for _, child in ipairs(node.children) do
-            local found = findButton(child)
-            if found then return found end
-        end
-    end
-    f.fire(assert(findButton(scene.area), "missing ribbon button"), ui.Hook.ONCLICK)
-    rect(panel.root, 650, 150, 300, 400)
-    assert(panel.content ~= nil and panel:IsActive())
-    panel:SetSize(340, 180)
-    panel:Hide()
-    settings.set("ribbonBarPosition", "top")
-    panel:Show()
-    rect(panel.root, 650, 150, 340, 180)
-    panel:Destroy()
-    ribbon.Shutdown()
-    f:restart()
-    ribbon = require("src/ribbon_bar")
-    ribbon.Start()
-    panel = unpositioned(f, { id = "deferred", x = 5, y = 10, width = 100, height = 80 })
-    rect(panel.root, 650, 150, 340, 180)
+run("omitted geometry uses clamped window offsets", function(f)
+    local panel = unpositioned(f)
+    rect(panel.root, 80, 80, 300, 400)
 end)
 
 for _, case in ipairs({
-    { name = "explicit x", options = { x = 25 }, x = 25, y = 150 },
-    { name = "explicit y", options = { y = 37 }, x = 650, y = 37 },
-    { name = "x anchor", options = { xAnchor = 0.5 }, x = 500, y = 150 },
-    { name = "y anchor", options = { yAnchor = 0.5, height = 200 }, x = 650, y = 350 },
+    { name = "explicit x", options = { x = 25 }, x = 25, y = 80 },
+    { name = "explicit y", options = { y = 37 }, x = 80, y = 37 },
+    { name = "x anchor", options = { xAnchor = 0.5 }, x = 500, y = 80 },
+    { name = "y anchor", options = { yAnchor = 0.5, height = 200 }, x = 80, y = 350 },
     { name = "explicit origin", options = { x = 0, y = 0 }, x = 0, y = 0 },
 }) do
-    run("ribbon placement preserves " .. case.name, function(f)
-        local settings = ribbonScene(f)
-        settings.set("ribbonBarPosition", "left")
+    run("default placement preserves " .. case.name, function(f)
         local options = f.copy(case.options)
         options.active = false
         local panel = unpositioned(f, options)
-        settings.set("ribbonBarPosition", "right")
         panel:Show()
         rect(panel.root, case.x, case.y, 300, case.options.height or 400)
         if options.xAnchor then
@@ -155,36 +89,73 @@ for _, case in ipairs({
     end)
 end
 
-run("ribbon placement converts parent origins and clamps to small mounts", function(f)
-    local settings = ribbonScene(f)
-    local parent = f.parent
+run("default placement is parent-relative and clamps to available space", function(f)
+    local original = f.parent
     f.parent = f.component(nil, "custom-parent")
     f.parent:SetPos(180, 140)
     f.parent:SetSize(900, 600)
-    settings.set("ribbonBarPosition", "right")
     local panel = unpositioned(f)
-    rect(panel.root, 550, 50, 300, 400)
+    rect(panel.root, 80, 80, 300, 400)
     panel:Destroy()
-    f.parent = parent
-    parent:SetSize(220, 140)
-    settings.set("ribbonBarPosition", "left")
+
+    f.parent = original
+    original:SetSize(220, 140)
     panel = unpositioned(f, { width = 200, height = 120 })
-    rect(panel.root, 20, 10, 200, 120)
+    rect(panel.root, 20, 20, 200, 120)
+    panel:Destroy()
+
+    original:SetSize(180, 100)
+    panel = unpositioned(f, { width = 200, height = 120 })
+    rect(panel.root, 0, 0, 200, 120)
+end)
+
+run("hidden first Show uses current parent bounds", function(f)
+    local panel = unpositioned(f, { active = false, width = 200, height = 120 })
+    f.parent:SetSize(220, 140)
+    panel:Show()
+    rect(panel.root, 20, 20, 200, 120)
+end)
+
+run("hidden restart remains pending and saved resized bounds override defaults", function(f)
+    local pending = unpositioned(f, { id = "pending", active = false, width = 200, height = 120 })
+    assert(pending.content == nil)
+    pending:Destroy()
+    f:restart()
+    f.parent:SetSize(220, 140)
+    pending = unpositioned(f, { id = "pending", width = 200, height = 120 })
+    assert(not pending:IsActive(), "saved inactive state overrides the constructor default")
+    pending:Show()
+    rect(pending.root, 20, 20, 200, 120)
+
+    f.parent:SetSize(1000, 700)
+
+    local saved = unpositioned(f, { id = "saved" })
+    saved:SetSize(340, 180)
+    rect(saved.root, 80, 80, 340, 180)
+    saved:Destroy()
+    f:restart()
+    saved = unpositioned(f, { id = "saved", x = 5, y = 10, width = 100, height = 80 })
+    rect(saved.root, 80, 80, 340, 180)
 end)
 
 run("first placement waits for world-map suspension to end", function(f)
-    local settings = ribbonScene(f)
     local focus = { configName = "WORLDMAP_FOCUS", value = -1 }
     var.VarClient = { WORLDMAP_FOCUS = focus }
+    f.parent.interfaceID, f.parent.staticID, f.parent.visibleGlobal = 1477, 61, true
+    f.Interfaces.component(f.parent)
+    require("src/core/world_map").start(true)
     local panel = unpositioned(f, { id = "suspended", active = false })
     focus.value = 0
     f:emit("VarTransmit", { var = focus, newValue = 0 })
     panel:Show()
     assert(panel.root.hidden)
-    settings.set("ribbonBarPosition", "right")
+    assert(panel._nisAutoX and panel._nisAutoY, "both omitted axes stay pending while the map is open")
     focus.value = -1
     f:emit("VarTransmit", { var = focus, newValue = -1 })
     f:emit("Logic")
-    rect(panel.root, 650, 150, 300, 400)
-    assert(panel.content ~= nil and not panel.root.hidden)
+    rect(panel.root, 80, 80, 300, 400)
+    assert(panel.content ~= nil, "resumed Show mounts content")
+    f.expect(require("src/core/world_map").isSuspended(), false, "world map suspension ends")
+    f.expect(panel:_IsTopLevelVisible(), true, "resumed game area is top-level visible")
+    f.expect(panel.root.hidden, false, "resumed Show restores shell visibility")
 end)

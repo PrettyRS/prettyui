@@ -2,6 +2,8 @@
 local Fixture = {}
 
 function Fixture.new()
+    local oldNative = package.loaded["src/nis/native"]
+    if oldNative then oldNative.shutdown() end
     for name in pairs(package.loaded) do
         if name:match("^src/") or name == "tests/interface_fixture" then package.loaded[name] = nil end
     end
@@ -41,7 +43,6 @@ function Fixture.new()
             children = {},
             renderChildren = {},
             subscriptions = {},
-            namedSubscriptions = {},
             x = 0,
             y = 0,
             width = 0,
@@ -70,7 +71,7 @@ function Fixture.new()
         end
         function result:EmitResize()
             for _, key in ipairs(self.resizeOrder) do
-                local callback = (self.namedSubscriptions[ui.Hook.ONRESIZE] or {})[key]
+                local callback = (self.subscriptions[ui.Hook.ONRESIZE] or {})[key]
                 if callback then callback(self) end
             end
         end
@@ -101,28 +102,17 @@ function Fixture.new()
             self.scrollX, self.scrollY = x, y
         end
         function result:Subscribe(hook, name, callback)
-            if callback then
-                self.namedSubscriptions[hook] = self.namedSubscriptions[hook] or {}
-                if hook == ui.Hook.ONRESIZE and self.namedSubscriptions[hook][name] == nil then
-                    self.resizeOrder[#self.resizeOrder + 1] = name
-                end
-                self.namedSubscriptions[hook][name] = callback
-            else
-                self.subscriptions[hook] = name
+            self.subscriptions[hook] = self.subscriptions[hook] or {}
+            if hook == ui.Hook.ONRESIZE and self.subscriptions[hook][name] == nil then
+                self.resizeOrder[#self.resizeOrder + 1] = name
             end
+            self.subscriptions[hook][name] = callback
         end
         function result:Unsubscribe(hook, name)
-            if name then
-                if
-                    self.strictNativeHooks
-                    and not (self.namedSubscriptions[hook] and self.namedSubscriptions[hook][name])
-                then
-                    error("Component doesn't have an active hook of type " .. tostring(hook))
-                end
-                if self.namedSubscriptions[hook] then self.namedSubscriptions[hook][name] = nil end
-            else
-                self.subscriptions[hook] = nil
+            if self.strictNativeHooks and name == nil then
+                error("Component doesn't have an active hook of type " .. tostring(hook))
             end
+            if self.subscriptions[hook] then self.subscriptions[hook][name] = nil end
         end
         function result:MoveToFront()
             if not parent then return end
@@ -218,7 +208,7 @@ function Fixture.new()
                 return nextSpriteID
             end,
         }),
-        Font = { MUSEO_SANS_15PT_REGULAR = 1, CINZEL_13PT_BOLD = 2 },
+        Font = { MUSEO_SANS_15PT_REGULAR = 1, CINZEL_13PT_BOLD = 2, MUSEO_SANS_11PT_REGULAR_MULTILINE = 3 },
         VarPlayer = {
             TOPLEVEL_V2_SKINS_VARP = 12,
             TOPLEVEL_V2_TRANSPARENCY = -13,
@@ -235,6 +225,11 @@ function Fixture.new()
         GetStringWidth = function(_, text) return #text * 7 end,
         GetStringHeightAndLineCount = function() return 18 end,
     }
+    local tabFont = {
+        baseline = 16,
+        GetStringWidth = function(_, text) return #text * 6 end,
+        GetStringHeightAndLineCount = function() return 16 end,
+    }
     config = {
         Cursor = {
             TOPLEVEL_V2_MOVE = 194,
@@ -243,7 +238,11 @@ function Fixture.new()
             TOPLEVEL_V2_SCALE_DIAG_1 = 197,
             TOPLEVEL_V2_SCALE_DIAG_2 = 198,
         },
-        Font = { MUSEO_SANS_15PT_REGULAR = font, CINZEL_13PT_BOLD = font },
+        Font = {
+            MUSEO_SANS_15PT_REGULAR = font,
+            CINZEL_13PT_BOLD = font,
+            MUSEO_SANS_11PT_REGULAR_MULTILINE = tabFont,
+        },
     }
     Mouse = { GetPosition = function() return nil end }
     Keyboard = {
@@ -272,6 +271,7 @@ function Fixture.new()
         KeyDown = event("KeyDown"),
         WindowFocusChanged = event("WindowFocusChanged"),
         SettingsLayerReady = event("SettingsLayerReady"),
+        ContentLayerReady = event("ContentLayerReady"),
     }
     local locked, transparency = true, 0
     local classicMode = { value = 0 }
@@ -298,7 +298,13 @@ function Fixture.new()
         end
     end
     local function fire(target, hook, ...)
-        return assert(target.subscriptions[hook], "missing hook " .. tostring(hook))(target, ...)
+        local callbacks = target.subscriptions[hook]
+        assert(callbacks and next(callbacks), "missing hook " .. tostring(hook))
+        if callbacks.consumer then return callbacks.consumer(target, ...) end
+        for _, callback in pairs(callbacks) do
+            if callback(target, ...) == false then return false end
+        end
+        return true
     end
 
     local function hitAt(area, x, y)
@@ -410,13 +416,14 @@ function Fixture.new()
         fire(hit, ui.Hook.ONRELEASE)
     end
     function f:restart()
+        local native = package.loaded["src/nis/native"]
+        if native then native.shutdown() end
         for _, name in ipairs({
             "src/nis_panel",
             "src/nis/group",
             "src/nis/drag",
             "src/nis/native",
             "src/nis/persistence",
-            "src/ribbon_bar",
         }) do
             package.loaded[name] = nil
         end
@@ -441,7 +448,7 @@ function Fixture.run(name, scenario)
     for _, panel in ipairs(f.panels) do
         panel:Destroy()
     end
-    require("src/ribbon_bar").Shutdown()
+    require("src/nis/native").shutdown()
     print("ok")
 end
 

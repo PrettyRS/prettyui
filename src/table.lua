@@ -1,4 +1,5 @@
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local Cursor = require("src/core/cursor")
 local InterfaceMouse = require("src/core/mouse")
 local Lifetime = require("src/core/component_lifetime")
@@ -1105,20 +1106,9 @@ function Table:_ClearRenderedRows()
 end
 
 function Table:_Teardown()
-    if self._tearingDown then return end
-    self._tearingDown = true
-    Tooltip.releaseOwner(self)
-    local first
-    local function drain(callback, ...)
-        local ok, err = Components.tryCleanup(callback, ...)
-        if not ok and first == nil then first = err end
-    end
+    self:_ClearRenderedRows()
 
-    -- Drop any in-progress header press/drag before the components go away.
-    self.press = nil
-    drain(self._HideDragGhost, self)
-
-    drain(self._ClearRenderedRows, self)
+    local loaded = interfaceLoaded(self.interfaceID)
 
     if self.emptyLabel ~= nil then
         drain(Components.destroy, self.emptyLabel, self.interfaceID)

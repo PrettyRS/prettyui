@@ -18,9 +18,11 @@ function RibbonButton.new(parent, spriteID, action, options)
     self.disabled = action == nil or options.disabled == true
     self.hovered = false
     self.active = false
+    self._prettyuiRibbonButton = true
 
     self.interfaceID = parent.interfaceID
     self.root = Components.new(ui.Layer, parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(BUTTON_SIZE, BUTTON_SIZE)
     self.root.enabled = not self.disabled
@@ -42,17 +44,17 @@ function RibbonButton.new(parent, spriteID, action, options)
         self.root.cursorConfig.mouseOverCursor = openCursor.id
         self.root.opConfig:SetOpCursor(0, openCursor.id)
 
-        self.root:Subscribe(ui.Hook.ONMOUSEOVER, function()
+        Components.subscribe(self.root, ui.Hook.ONMOUSEOVER, "prettyui_control", function()
             self.hovered = true
             self:_UpdateState()
             return true
         end)
-        self.root:Subscribe(ui.Hook.ONMOUSELEAVE, function()
+        Components.subscribe(self.root, ui.Hook.ONMOUSELEAVE, "prettyui_control", function()
             self.hovered = false
             self:_UpdateState()
             return true
         end)
-        self.root:Subscribe(ui.Hook.ONCLICK, function()
+        Components.subscribe(self.root, ui.Hook.ONCLICK, "prettyui_control", function()
             self.active = not self.active
             self:_UpdateState()
             self.action(self)
@@ -94,9 +96,18 @@ function RibbonButton:SetTooltip(value)
 end
 
 function RibbonButton:Destroy()
+    Tooltip.releaseOwner(self)
+    local panels = self._nisPanels
+    self._nisPanels = nil
+    while panels do
+        local panel = next(panels)
+        if not panel then break end
+        panels[panel] = nil
+        panel:_DetachToggleButton(self)
+    end
     Tooltip.unbind(self)
     if self.root then
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
         self.background = nil
         self.icon = nil

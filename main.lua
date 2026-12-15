@@ -14,7 +14,7 @@ local Components = require("src/core/components")
 local NisNative = require("src/nis/native")
 local WorldMap = require("src/core/world_map")
 local NativeInterfaceSettings = require("src/core/native_interface_settings")
-local RibbonBar = require("src/ribbon_bar")
+local Settings = require("src/settings")
 
 local resources = Plugin.resources
 TextField.SetDefaultSprite(resources and (resources.input_default or resources["input_default.png"]))
@@ -68,11 +68,13 @@ local PrettyUI = {
 PrettyUI.version = "1.5.0"
 
 PrettyMiniMenu.Start()
-RibbonBar.Start()
+Settings.load()
+Event.SettingsLayerReady.Subscribe("prettyui_settings", Settings.mount)
 WorldMap.start(true)
 
 function PluginShutdown()
-    RibbonBar.Shutdown()
+    Event.SettingsLayerReady.Unsubscribe("prettyui_settings")
+    Settings.unmount()
     NisNative.shutdown()
     KeybindField.Shutdown()
     PrettyMiniMenu.Shutdown()

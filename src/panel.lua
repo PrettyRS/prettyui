@@ -1,4 +1,5 @@
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local PanelSurface = require("src/core/panel_surface")
 local Sprites = require("src/core/sprites")
 local ColourPicker = require("src/colour_picker")
@@ -29,13 +30,13 @@ local PanelContent = {}
 PanelContent.__index = PanelContent
 Scroll.install(PanelContent)
 local function refreshPanelRows(panel, surface, owner, key)
-    RowBackgrounds.clear(panel[key], surface.interfaceID)
     panel[key] = RowBackgrounds.apply(
         surface.content,
         surface.container.height,
         owner,
         panel.rowBackgroundColours,
-        panel.rowBackgroundEdgeToEdge
+        panel.rowBackgroundEdgeToEdge,
+        panel[key]
     )
 end
 
@@ -114,23 +115,23 @@ local function createToggle(surface, panel, popoutMode)
         end
     end
 
-    button:Subscribe(ui.Hook.ONMOUSEOVER, function()
+    Components.subscribe(button, ui.Hook.ONMOUSEOVER, "prettyui_control", function()
         hovered = true
         update()
         return true
     end)
-    button:Subscribe(ui.Hook.ONMOUSELEAVE, function()
+    Components.subscribe(button, ui.Hook.ONMOUSELEAVE, "prettyui_control", function()
         hovered = false
         pressed = false
         update()
         return true
     end)
-    button:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(button, ui.Hook.ONCLICK, "prettyui_control", function()
         pressed = true
         update()
         return false
     end)
-    button:Subscribe(ui.Hook.ONRELEASE, function()
+    Components.subscribe(button, ui.Hook.ONRELEASE, "prettyui_control", function()
         local activate = pressed
         pressed = false
         update()
@@ -152,35 +153,77 @@ local function createDragLayer(parent, surface, panel)
     layer.enabled = false
     Components.setHidden(layer, true)
 
-    layer:Subscribe(ui.Hook.ONCLICK, function(component, x, y)
+    Components.subscribe(layer, ui.Hook.ONCLICK, "prettyui_control", function(component, x, y)
         if not isAltDown() then return true end
         panel:_BeginDrag(surface, component, x, y)
         return false
     end)
-    layer:Subscribe(ui.Hook.ONHOLD, function(component, x, y)
-        return panel:_MoveDrag(component, x, y)
-    end)
-    layer:Subscribe(ui.Hook.ONDRAG, function(component, x, y)
-        return panel:_MoveDrag(component, x, y)
-    end)
-    layer:Subscribe(ui.Hook.ONRELEASE, function()
-        return panel:_StopDrag(true)
-    end)
-    layer:Subscribe(ui.Hook.ONDRAGCOMPLETE, function()
-        return panel:_StopDrag(true)
-    end)
+    Components.subscribe(
+        layer,
+        ui.Hook.ONHOLD,
+        "prettyui_control",
+        function(component, x, y)
+            return panel:_MoveDrag(component, x, y)
+        end
+    )
+    Components.subscribe(
+        layer,
+        ui.Hook.ONDRAG,
+        "prettyui_control",
+        function(component, x, y)
+            return panel:_MoveDrag(component, x, y)
+        end
+    )
+    Components.subscribe(
+        layer,
+        ui.Hook.ONRELEASE,
+        "prettyui_control",
+        function()
+            return panel:_StopDrag(true)
+        end
+    )
+    Components.subscribe(
+        layer,
+        ui.Hook.ONDRAGCOMPLETE,
+        "prettyui_control",
+        function()
+            return panel:_StopDrag(true)
+        end
+    )
     return layer
 end
 
 local addPairedKeybindField
 
-local function pairObjects(panel, dock, overlay)
+local function destroyPairedNative(owner, component, interfaceID)
+    Layout.remove(owner, component)
+    Components.destroy(component, interfaceID)
+end
+
+local function pairObjects(panel, dock, overlay, dockOwner, overlayOwner)
+    local native = dock.root == nil
+        and overlay.root == nil
+        and type(dock.Destroy) == "function"
+        and type(overlay.Destroy) == "function"
+    local dockInterfaceID, overlayInterfaceID
+    if native then
+        dockInterfaceID, overlayInterfaceID = dock.interfaceID, overlay.interfaceID
+    end
+    dockOwner, overlayOwner = dockOwner or panel.dockOwner, overlayOwner or panel.overlayOwner
     local proxy = {}
     rawset(proxy, "dock", dock)
     rawset(proxy, "overlay", overlay)
     return setmetatable(proxy, {
         __index = function(_, key)
             if key == "dock" or key == "overlay" then return rawget(proxy, key) end
+            if key == "Destroy" and native then
+                return function()
+                    local ok, failure = pcall(destroyPairedNative, dockOwner, dock, dockInterfaceID)
+                    local otherOK, otherFailure = pcall(destroyPairedNative, overlayOwner, overlay, overlayInterfaceID)
+                    if not ok then error(failure, 0) end
+                    if not otherOK then error(otherFailure, 0) end
+                end
+            end
             local active = panel.poppedOut and overlay or dock
             local value = active[key]
             if type(value) ~= "function" then return value end
@@ -205,7 +248,7 @@ local function pairObjects(panel, dock, overlay)
                     and (type(dockResult) == "table" or type(dockResult) == "userdata")
                     and (type(overlayResult) == "table" or type(overlayResult) == "userdata")
                 then
-                    return pairObjects(panel, dockResult, overlayResult)
+                    return pairObjects(panel, dockResult, overlayResult, dock, overlay)
                 end
                 return result
             end
@@ -353,6 +396,9 @@ local function buildPanel(parent, options, flowManaged, overlayParent, policy)
         backgroundAlpha = options.backgroundAlpha,
         clickthrough = false,
     })
+    self.root = self.dock.root
+    self.interfaceID = self.dock.interfaceID
+    Tooltip.own(self, self.root, parent)
     self.width = self.dock.root.width
     self.height = self.dock.root.height
     self.contentWidth = self.width - BORDER_SIZE * 2
@@ -379,8 +425,6 @@ local function buildPanel(parent, options, flowManaged, overlayParent, policy)
     self.overlayOwner._rowBackgroundPanel = self
     self.overlayOwner._rowBackgroundSurface = self.overlay
     self.overlayOwner._rowBackgroundKey = "overlayRowBackgrounds"
-    self.root = self.dock.root
-    self.interfaceID = self.dock.interfaceID
     self.content = self.dock.content
     self.overlayContent = self.overlay.content
     self.scrollable = self.dock.scroll.scrollable
@@ -482,7 +526,7 @@ local function buildPanel(parent, options, flowManaged, overlayParent, policy)
             self:_StopDrag()
             if self.dockResize then self.dockResize:Cancel() end
             if self.overlayResize then self.overlayResize:Cancel() end
-        elseif self.root and ui.Interfaces:GetInterface(self.dock.interfaceID) ~= nil then
+        elseif self.root and Lifetime.available(Lifetime.scope(self.root)) then
             if self.dockBounds then self.dockBounds:Refresh() end
             if self.overlayBounds then self.overlayBounds:Refresh() end
             self:_UpdateVisibility()
@@ -506,10 +550,10 @@ end
 
 function Panel:_SetBackgroundTransparency(transparency)
     self.transparencyScale = 1 - transparency
-    if ui.Interfaces:GetInterface(self.dock.interfaceID) ~= nil then
+    if self.dock and Lifetime.available(Lifetime.scope(self.dock.background)) then
         self.dock.background.alpha = self.backgroundAlpha * self.transparencyScale
     end
-    if ui.Interfaces:GetInterface(self.overlay.interfaceID) ~= nil then
+    if self.overlay and Lifetime.available(Lifetime.scope(self.overlay.background)) then
         self.overlay.background.alpha = self.popoutBackgroundAlpha * self.transparencyScale
     end
 end
@@ -546,7 +590,7 @@ function Panel.new(parent, options, flowManaged)
         Components.checkContentParent(parent, policyOptions)
         Components.checkContentParent(overlayParent, policyOptions)
     end
-    local panel = Components.withBatch(parent, function()
+    return Components.withBatch(parent, function()
         return Components.withBatch(
             overlayParent,
             function()
@@ -554,12 +598,6 @@ function Panel.new(parent, options, flowManaged)
             end
         )
     end)
-    if context and flowManaged ~= true then
-        context.ownedWidgets = context.ownedWidgets or {}
-        context.ownedWidgets[panel] = true
-        panel._owningContext = context
-    end
-    return panel
 end
 
 function Panel:_UpdateResizeEnabled()
@@ -586,7 +624,8 @@ function Panel:_SetAltDragActive(active, notify)
     self.altDragSurface = activeSurface
 
     local function updateLayer(layer, surface)
-        if layer == nil or surface.root == nil or ui.Interfaces:GetInterface(surface.interfaceID) == nil then
+        if layer == nil or surface == nil or surface.root == nil then return end
+        if not Lifetime.available(Lifetime.scope(surface.root)) or not Lifetime.available(Lifetime.scope(layer)) then
             return
         end
         local enabled = activeSurface == surface
@@ -604,10 +643,10 @@ function Panel:_SetAltDragActive(active, notify)
     updateLayer(self.overlayDragLayer, self.overlay)
 
     if not activeSurface then
-        if self.popoutButton and ui.Interfaces:GetInterface(self.dock.interfaceID) ~= nil then
+        if self.popoutButton and Lifetime.available(Lifetime.scope(self.popoutButton)) then
             self.popoutButton:MoveToFront()
         end
-        if self.dockButton and ui.Interfaces:GetInterface(self.overlay.interfaceID) ~= nil then
+        if self.dockButton and Lifetime.available(Lifetime.scope(self.dockButton)) then
             self.dockButton:MoveToFront()
         end
     end
@@ -682,7 +721,13 @@ function Panel:_StopDrag(notify)
     local dragLayer = surface == self.overlay and self.overlayDragLayer or self.dockDragLayer
     InterfaceMouse.EndCapture(dragLayer)
     self.dragState = nil
-    if surface and surface.root and dragLayer and ui.Interfaces:GetInterface(surface.interfaceID) ~= nil then
+    if
+        surface
+        and surface.root
+        and dragLayer
+        and Lifetime.available(Lifetime.scope(surface.root))
+        and Lifetime.available(Lifetime.scope(dragLayer))
+    then
         dragLayer:SetPos(surface.root.x, surface.root.y)
         dragLayer:SetSize(surface.root.width, surface.root.height)
     end
@@ -693,7 +738,7 @@ function Panel:_StopDrag(notify)
         and drag.positionChanged
         and self.onPositionChange
         and surface.root
-        and ui.Interfaces:GetInterface(surface.interfaceID) ~= nil
+        and Lifetime.available(Lifetime.scope(surface.root))
     then
         self.onPositionChange(self, surface.root.x, surface.root.y, surface == self.overlay)
     end
@@ -769,7 +814,7 @@ end
 
 -- Hides the panel without calling onClose().
 function Panel:Hide()
-    if ui.Interfaces:GetInterface(self.dock.interfaceID) == nil then return end
+    if not self.root or not Lifetime.available(Lifetime.scope(self.root)) then return end
     self:_StopDrag()
     if self.dockResize then self.dockResize:Cancel() end
     if self.overlayResize then self.overlayResize:Cancel() end
@@ -780,7 +825,7 @@ function Panel:Hide()
 end
 
 function Panel:Show()
-    if ui.Interfaces:GetInterface(self.dock.interfaceID) == nil then return end
+    if not self.root or not Lifetime.available(Lifetime.scope(self.root)) then return end
     self._hidden = false
     self:_UpdateVisibility()
 end
@@ -1182,77 +1227,77 @@ function Panel:AddSlider(options)
     return proxy
 end
 
-function Panel:Destroy()
-    if self.root == nil then return end
-    if self._owningContext then
-        self._owningContext.ownedWidgets[self] = nil
-        self._owningContext = nil
+local function destroyPanelControllers(self, drain)
+    for _, key in ipairs({ "dockResize", "overlayResize", "dockBounds", "overlayBounds" }) do
+        local controller = self[key]
+        self[key] = nil
+        if controller then drain(controller.Destroy, controller) end
     end
+end
+
+function Panel:Destroy()
+    if self.root == nil or self._destroying then return end
+    self._destroying = true
+    Tooltip.releaseOwner(self)
+    self:_StopDrag()
+    if self.dockResize then self.dockResize:Cancel() end
+    if self.overlayResize then self.overlayResize:Cancel() end
+    if self.dockOwner then self.dockOwner._destroyingManagedFlow = true end
+    if self.overlayOwner then self.overlayOwner._destroyingManagedFlow = true end
+    local problem
+    local function drain(callback, ...)
+        local ok, failure = Components.tryCleanup(callback, ...)
+        if not ok and problem == nil then problem = failure end
+    end
+    drain(Tooltip.destroyOwned, self.dock.root)
+    if self.overlay then drain(Tooltip.destroyOwned, self.overlay.root) end
+
     WorldMap.unwatch(self)
     NativeInterfaceSettings.unwatchTransparency(self)
     NativeInterfaceSettings.unwatchMovementLock(self)
-    if self.dockResize then
-        self.dockResize:Destroy()
-        self.dockResize = nil
-    end
-    if self.overlayResize then
-        self.overlayResize:Destroy()
-        self.overlayResize = nil
-    end
-    if self.dockBounds then
-        self.dockBounds:Destroy()
-        self.dockBounds = nil
-    end
-    if self.overlayBounds then
-        self.overlayBounds:Destroy()
-        self.overlayBounds = nil
-    end
+    destroyPanelControllers(self, drain)
     unregisterAltDrag(self)
-    self:_StopDrag()
-    if self.dock.content then Tooltip.unregisterContext(self.dock.content) end
-    if self.overlay.content then Tooltip.unregisterContext(self.overlay.content) end
-    Layout.destroyManaged(self.dockOwner)
-    Layout.destroyManaged(self.overlayOwner)
+    if self.dock.content then drain(Tooltip.unregisterContext, self.dock.content) end
+    if self.overlay and self.overlay.content then drain(Tooltip.unregisterContext, self.overlay.content) end
+    if self.dockOwner then drain(Layout.destroyManaged, self.dockOwner) end
+    if self.overlayOwner then drain(Layout.destroyManaged, self.overlayOwner) end
     Tooltip.unbind(self, "dockTooltip")
     RowBackgrounds.clear(self.dockRowBackgrounds, self.dock.interfaceID)
-    RowBackgrounds.clear(self.overlayRowBackgrounds, self.overlay.interfaceID)
     self.dockRowBackgrounds = {}
-    self.overlayRowBackgrounds = {}
+    if self.overlay then
+        RowBackgrounds.clear(self.overlayRowBackgrounds, self.overlay.interfaceID)
+        self.overlayRowBackgrounds = {}
+    end
     Tooltip.unbind(self, "overlayTooltip")
     if self.dock.scroll then
         self.dock.scroll:Destroy()
         self.dock.scroll = nil
     end
-    if self.overlay.scroll then
+    if self.overlay and self.overlay.scroll then
         self.overlay.scroll:Destroy()
         self.overlay.scroll = nil
     end
-    local dockLoaded = ui.Interfaces:GetInterface(self.dock.interfaceID) ~= nil
-    local overlayLoaded = ui.Interfaces:GetInterface(self.overlay.interfaceID) ~= nil
     if self.dockDragLayer then
-        WorldMap.untrack(self.dockDragLayer)
-        if dockLoaded then self.dockDragLayer:Destroy() end
+        Components.destroy(self.dockDragLayer, self.dock.interfaceID)
         self.dockDragLayer = nil
     end
     if self.overlayDragLayer then
-        WorldMap.untrack(self.overlayDragLayer)
-        if overlayLoaded then self.overlayDragLayer:Destroy() end
+        Components.destroy(self.overlayDragLayer, self.overlay.interfaceID)
         self.overlayDragLayer = nil
     end
     if self.dock.root then
-        WorldMap.untrack(self.dock.root)
-        if dockLoaded then self.dock.root:Destroy() end
+        Components.destroy(self.dock.root, self.dock.interfaceID)
         self.dock.root = nil
     end
-    if self.overlay.root then
-        WorldMap.untrack(self.overlay.root)
-        if overlayLoaded then self.overlay.root:Destroy() end
+    if self.overlay and self.overlay.root then
+        Components.destroy(self.overlay.root, self.overlay.interfaceID)
         self.overlay.root = nil
     end
     self.root = nil
     self.content = nil
     self.overlayContent = nil
     self.flowOwner = nil
+    if problem ~= nil then error(problem, 0) end
 end
 
 return Panel

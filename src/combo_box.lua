@@ -86,6 +86,7 @@ function ComboBox.new(parent, options)
 
     self.interfaceID = parent.interfaceID
     self.root = Components.new(ui.ComboField, parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root.stylesheetID = options.stylesheetID or id.StyleSheet.COMBO_DEFAULT
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(
@@ -104,7 +105,7 @@ function ComboBox.new(parent, options)
     Wheel.bind(self.root, options)
 
     self:SetEntries(options.entries or options.choices or {}, options.selectedID or options.selected)
-    self.root:Subscribe(ui.Hook.ONSELECTIONCHANGED, function(_, entryID, eventType)
+    Components.subscribe(self.root, ui.Hook.ONSELECTIONCHANGED, "prettyui_control", function(_, entryID, eventType)
         if not self._suppressCallbacks and self.onChange then
             self.onChange(self, entryID, self:GetSelectedLabel(), eventType)
         end
@@ -217,9 +218,11 @@ function ComboBox:SetTooltip(value)
 end
 
 function ComboBox:Destroy()
+    Tooltip.releaseOwner(self)
     Tooltip.unbind(self)
+    self.onChange = nil
     if self.root then
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
     end
 end

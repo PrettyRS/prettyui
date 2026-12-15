@@ -24,7 +24,6 @@ local function component(parent, kind, categoryID, dynamicID)
         kind = kind,
         children = {},
         subscriptions = {},
-        namedSubscriptions = {},
         x = 0,
         y = 0,
         width = 0,
@@ -36,10 +35,7 @@ local function component(parent, kind, categoryID, dynamicID)
     local px, py, ax, ay, w, h, aw, ah = 0, 0, 0, 0, 0, 0, 0, 0
     function result:EmitResize()
         local callbacks = {}
-        if self.subscriptions[ui.Hook.ONRESIZE] then
-            table.insert(callbacks, self.subscriptions[ui.Hook.ONRESIZE])
-        end
-        for _, callback in pairs(self.namedSubscriptions[ui.Hook.ONRESIZE] or {}) do
+        for _, callback in pairs(self.subscriptions[ui.Hook.ONRESIZE] or {}) do
             table.insert(callbacks, callback)
         end
         for _, callback in ipairs(callbacks) do
@@ -92,20 +88,12 @@ local function component(parent, kind, categoryID, dynamicID)
     end
     function result:Subscribe(hook, name, callback)
         assert(not self.destroyed, "subscribing a destroyed component")
-        if callback then
-            self.namedSubscriptions[hook] = self.namedSubscriptions[hook] or {}
-            self.namedSubscriptions[hook][name] = callback
-        else
-            self.subscriptions[hook] = name
-        end
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][name] = callback
     end
     function result:Unsubscribe(hook, name)
         assert(not self.destroyed, "unsubscribing a destroyed component")
-        if name then
-            if self.namedSubscriptions[hook] then self.namedSubscriptions[hook][name] = nil end
-        else
-            self.subscriptions[hook], self.namedSubscriptions[hook] = nil, nil
-        end
+        if self.subscriptions[hook] then self.subscriptions[hook][name] = nil end
     end
     function result:MoveToFront()
         assert(not self.destroyed, "raising a destroyed component")
@@ -211,17 +199,25 @@ local function setAlt(value)
     altDown = value
     tick()
 end
+local pressOrigins = setmetatable({}, { __mode = "k" })
 local function fire(target, hook, ...)
     assert(not target.destroyed, "dispatching input to a destroyed component")
+    if hook == ui.Hook.ONCLICK then pressOrigins[target] = { x = target.x, y = target.y } end
     local callbacks = {}
-    if target.subscriptions[hook] then table.insert(callbacks, target.subscriptions[hook]) end
-    for _, callback in pairs(target.namedSubscriptions[hook] or {}) do
+    for _, callback in pairs(target.subscriptions[hook] or {}) do
         table.insert(callbacks, callback)
     end
     assert(#callbacks > 0, "missing native hook " .. tostring(hook))
     for _, callback in ipairs(callbacks) do
         callback(target, ...)
     end
+end
+
+-- Gesture samples are expressed in the pressed handle's original space; native
+-- hooks are relative to its current position after capture expands or moves.
+local function holdFromPress(target, x, y)
+    local origin = assert(pressOrigins[target], "hold requires a prior press")
+    fire(target, ui.Hook.ONHOLD, origin.x + x - target.x, origin.y + y - target.y)
 end
 
 -- Resolve native sibling order before dispatch, rather than invoking a covered
@@ -248,7 +244,7 @@ local function hoverAt(area, x, y)
     local target = hitAt(area, x, y)
     if target then
         target.isMouseOver = true
-        if target.subscriptions[ui.Hook.ONMOUSEOVER] then
+        if target.subscriptions[ui.Hook.ONMOUSEOVER] and next(target.subscriptions[ui.Hook.ONMOUSEOVER]) then
             fire(target, ui.Hook.ONMOUSEOVER, 0, 0)
         end
     end
@@ -320,7 +316,7 @@ local function begin(controller, direction, root)
     expect(controller.feedback, nil, "hover does not display resize feedback")
     fire(handle, ui.Hook.ONCLICK, 2, 2)
     expectGold(controller, root)
-    fire(handle, ui.Hook.ONHOLD, 2, 2)
+    holdFromPress(handle, 2, 2)
     expectGold(controller, root)
     return handle
 end
@@ -380,7 +376,7 @@ local function testEdgeResizing()
             assert(controller, kind .. " supports opt-in resizing")
             local initial = rect(root)
             local handle = begin(controller, direction, root)
-            fire(handle, ui.Hook.ONHOLD, 19, 15)
+            holdFromPress(handle, 19, 15)
             local west, east = direction:find("w", 1, true), direction:find("e", 1, true)
             local north, south = direction:find("n", 1, true), direction:find("s", 1, true)
             local expected = {
@@ -393,11 +389,11 @@ local function testEdgeResizing()
             expectGold(controller, root)
             tick()
             -- The shared logic refresh must not replace the expanded input capture.
-            fire(handle, ui.Hook.ONHOLD, 20, 16)
-            fire(handle, ui.Hook.ONHOLD, 19, 15)
+            holdFromPress(handle, 20, 16)
+            holdFromPress(handle, 19, 15)
             expectRect(root, expected, kind .. " " .. direction .. " remains stable across capture refresh")
             finish(controller, handle, index % 2 == 0 and ui.Hook.ONDRAGCOMPLETE or ui.Hook.ONRELEASE)
-            fire(handle, ui.Hook.ONHOLD, 100, 100)
+            holdFromPress(handle, 100, 100)
             expectRect(root, expected, "released hold cannot restart resizing")
             if host then
                 local following = host:AddText("Following flow row")
@@ -431,11 +427,11 @@ local function testFlowResizing()
     expect(flowPanel.dock.scroll.parentScroll, flowHost._scroll, "a docked panel's scroll links to its window's")
     expect(flowPanel.overlay.scroll.parentScroll, nil, "a popout's scroll has its own viewport")
     local flowHandle = begin(flowPanel.dockResize, "e", flowPanel.root)
-    fire(flowHandle, ui.Hook.ONHOLD, 42, 2)
+    holdFromPress(flowHandle, 42, 2)
     finish(flowPanel.dockResize, flowHandle)
     flowPanel:SetPoppedOut(true)
     flowHandle = begin(flowPanel.overlayResize, "e", flowPanel.overlay.root)
-    fire(flowHandle, ui.Hook.ONHOLD, 62, 2)
+    holdFromPress(flowHandle, 62, 2)
     finish(flowPanel.overlayResize, flowHandle)
     expect(flowPanel.overlay.root.width, 360, "a popout resize starts from the popout's own width")
     flowPanel:SetPoppedOut(false)
@@ -458,18 +454,18 @@ local function testFlowResizing()
     fillHost:SetSize(650, 400)
     expect(fillGap(), startGap, "an unresized panel follows the window's width")
     local fillHandle = begin(fillPanel.dockResize, "s", fillPanel.root)
-    fire(fillHandle, ui.Hook.ONHOLD, 2, 32)
+    holdFromPress(fillHandle, 2, 32)
     finish(fillPanel.dockResize, fillHandle)
     expect(fillPanel.root.height, 150, "a height resize changes the height")
     fillHost:SetSize(700, 400)
     expect(fillGap(), startGap, "a height-only resize keeps the panel following the window's width")
     fillHandle = begin(fillPanel.dockResize, "n", fillPanel.root)
-    fire(fillHandle, ui.Hook.ONHOLD, 2, 12)
+    holdFromPress(fillHandle, 2, 12)
     finish(fillPanel.dockResize, fillHandle)
     fillHost:SetSize(720, 400)
     expect(fillGap(), startGap, "a resize from the top edge keeps the panel following too")
     fillHandle = begin(fillPanel.dockResize, "e", fillPanel.root)
-    fire(fillHandle, ui.Hook.ONHOLD, -38, 2)
+    holdFromPress(fillHandle, -38, 2)
     finish(fillPanel.dockResize, fillHandle)
     local fixedWidth = fillPanel.root.width
     fillHost:SetSize(760, 400)
@@ -483,7 +479,7 @@ local function testFlowResizing()
     local barGapBefore = barGap()
     expect(barHost._scroll.scrollbarVisible, false, "the window starts without a scrollbar")
     local barHandle = begin(barPanel.dockResize, "s", barPanel.root)
-    fire(barHandle, ui.Hook.ONHOLD, 2, 302)
+    holdFromPress(barHandle, 2, 302)
     finish(barPanel.dockResize, barHandle)
     expect(barHost._scroll.scrollbarVisible, true, "the taller panel brings up the window's scrollbar")
     expect(barGap(), barGapBefore, "the panel narrows with the scrollbar")
@@ -499,7 +495,7 @@ local function testFlowResizing()
     popoutPanel:SetPoppedOut(true)
     local popoutBefore = rect(popoutPanel.overlay.root)
     local popoutHandle = begin(popoutPanel.overlayResize, "se_v", popoutPanel.overlay.root)
-    fire(popoutHandle, ui.Hook.ONHOLD, 32, 22)
+    holdFromPress(popoutHandle, 32, 22)
     finish(popoutPanel.overlayResize, popoutHandle)
     local popoutResized = rect(popoutPanel.overlay.root)
     expect(popoutResized.width, popoutBefore.width + 30, "the popout resizes")
@@ -561,7 +557,7 @@ local function testFlowResizing()
         if placement == "removed" then previous:Destroy() end
         local before = rect(inlinePanel.root)
         local inlineHandle = begin(inlinePanel.dockResize, "nw_v", inlinePanel.root)
-        fire(inlineHandle, ui.Hook.ONHOLD, 22, 17)
+        holdFromPress(inlineHandle, 22, 17)
         expectRect(inlinePanel.root, {
             x = before.x + 20,
             y = before.y + 15,
@@ -645,7 +641,7 @@ local function testHoverAndCorners()
             expect(inside ~= edge, true, "content beside the corner arms stays clear of resize handles")
         end
         local handle = begin(controller, "nw_h", root)
-        fire(handle, ui.Hook.ONHOLD, 2 - 10, 2 - 10)
+        holdFromPress(handle, 2 - 10, 2 - 10)
         expectRect(root, {
             x = before.x - 10,
             y = before.y - 10,
@@ -667,8 +663,8 @@ local function testHeaderResize()
         fire(edge, ui.Hook.ONCLICK, 2, 2)
         active = expectGold(headerResize, headerRoot)
         if drag then
-            fire(edge, ui.Hook.ONHOLD, 2, 2)
-            fire(edge, ui.Hook.ONHOLD, 22, 2)
+            holdFromPress(edge, 2, 2)
+            holdFromPress(edge, 22, 2)
         end
         fire(edge, ui.Hook.ONRELEASE)
         expectCleared(headerResize, active, "resize mouse-up")
@@ -677,8 +673,8 @@ local function testHeaderResize()
         expect(title.cursorConfig.mouseOverCursor, config.Cursor.TOPLEVEL_V2_MOVE, "header retains move cursor")
         local before = rect(headerRoot)
         fire(title, ui.Hook.ONCLICK, 100, 12)
-        fire(title, ui.Hook.ONHOLD, 100, 12)
-        fire(title, ui.Hook.ONHOLD, 125, 27)
+        holdFromPress(title, 100, 12)
+        holdFromPress(title, 125, 27)
         fire(title, ui.Hook.ONRELEASE)
         expectRect(headerRoot, {
             x = before.x + 25,
@@ -734,7 +730,7 @@ local function testViewportBounds()
                 maxHeight = 250,
             })
             local handle = begin(controller, sample.direction, root)
-            fire(handle, ui.Hook.ONHOLD, 2 + sample.delta, 2 + sample.delta)
+            holdFromPress(handle, 2 + sample.delta, 2 + sample.delta)
             expectRect(root, sample.expected, kind .. " respects min/max and opposite anchor")
             expectGold(controller, root)
             finish(controller, handle)
@@ -752,7 +748,7 @@ local function testViewportBounds()
             local owner, root, controller = createSurface(kind, bounds, { width = 300, height = 200 })
             local handle = begin(controller, direction, root)
             local delta = direction == "se_v" and 10000 or -10000
-            fire(handle, ui.Hook.ONHOLD, 2 + delta, 2 + delta)
+            holdFromPress(handle, 2 + delta, 2 + delta)
             local expected = direction == "se_v"
                     and { x = 100, y = 80, width = 500 + edges.right, height = 320 + edges.bottom }
                 or { x = -edges.left, y = -edges.top, width = 400 + edges.left, height = 280 + edges.top }
@@ -769,7 +765,7 @@ local function testViewportBounds()
             minHeight = 140,
         })
         local handle = begin(controller, "nw_v", root)
-        fire(handle, ui.Hook.ONHOLD, 1000, 1000)
+        holdFromPress(handle, 1000, 1000)
         expectRect(
             root,
             { x = -edges.left, y = -edges.top, width = 220, height = 140 },
@@ -788,8 +784,8 @@ local function testCaptureCancellation()
     local moving, movingRoot, movingResize = createSurface("titled", parent)
     local oldHandle = rect(movingResize.handles.e)
     fire(moving.titleDrag, ui.Hook.ONCLICK, 12, 9)
-    fire(moving.titleDrag, ui.Hook.ONHOLD, 12, 9)
-    fire(moving.titleDrag, ui.Hook.ONHOLD, 49, 32)
+    holdFromPress(moving.titleDrag, 12, 9)
+    holdFromPress(moving.titleDrag, 49, 32)
     fire(moving.titleDrag, ui.Hook.ONRELEASE)
     tick()
     expect(movingResize.handles.e.x, oldHandle.x + 37, "edge follows window movement horizontally")
@@ -797,7 +793,7 @@ local function testCaptureCancellation()
     begin(movingResize, "e", movingRoot)
     active = movingResize.feedback.active
     fire(moving.titleDrag, ui.Hook.ONCLICK, 12, 9)
-    fire(moving.titleDrag, ui.Hook.ONHOLD, 12, 9)
+    holdFromPress(moving.titleDrag, 12, 9)
     expectCleared(movingResize, active, "title movement supersedes resizing")
     local titleFeedback = assert(moving.dragFeedback, "title drag still starts movement")
     local titleOrigin, titleFinal = titleFeedback.origin, titleFeedback.active
@@ -836,7 +832,7 @@ local function testCaptureCancellation()
     -- A late viewport change during capture must not be undone by the next hold.
     local livePanel, liveRoot, liveResize = createSurface("popout", bounds, { width = 300, height = 200 })
     handle = begin(liveResize, "se_v", liveRoot)
-    fire(handle, ui.Hook.ONHOLD, 42, 22)
+    holdFromPress(handle, 42, 22)
     bounds.width, bounds.height = 450, 300
     tick()
     local adjusted = rect(liveRoot)
@@ -850,9 +846,9 @@ local function testCaptureCancellation()
         true,
         "active popout remains vertically contained after late viewport shrink"
     )
-    fire(handle, ui.Hook.ONHOLD, 42, 22)
+    holdFromPress(handle, 42, 22)
     expectRect(liveRoot, adjusted, "stationary hold preserves viewport-adjusted resize rectangle")
-    fire(handle, ui.Hook.ONHOLD, 52, 32)
+    holdFromPress(handle, 52, 32)
     expectRect(liveRoot, {
         x = adjusted.x,
         y = adjusted.y,
@@ -900,7 +896,7 @@ local function testCaptureCancellation()
         active = controller.feedback.active
         setAlt(true)
         fire(drag, ui.Hook.ONCLICK, 12, 9)
-        fire(drag, ui.Hook.ONHOLD, 12, 9)
+        holdFromPress(drag, 12, 9)
         expectCleared(controller, active, "Alt movement supersedes resizing")
         local movement = assert(switching.dragFeedback, "Alt still starts panel movement")
         local origin, final = movement.origin, movement.active
@@ -956,7 +952,7 @@ local function testResizePoliciesAndUnload()
     })
     local limitedHandle = begin(limitedResize, "e", limitedOwner)
     local limitedFeedback = limitedResize.feedback
-    fire(limitedHandle, ui.Hook.ONHOLD, 42, 2)
+    holdFromPress(limitedHandle, 42, 2)
     expectRect(
         limitedOwner,
         { x = 100, y = 100, width = 100, height = 80 },
@@ -965,7 +961,7 @@ local function testResizePoliciesAndUnload()
     expect(limitedResize.feedback, limitedFeedback, "rejected motion retains resize feedback")
     expect(limitedResize.dragState ~= nil, true, "rejected motion retains capture")
     allowResize = true
-    fire(limitedHandle, ui.Hook.ONHOLD, 62, 2)
+    holdFromPress(limitedHandle, 62, 2)
     expectRect(
         limitedOwner,
         { x = 100, y = 100, width = 120, height = 80 },

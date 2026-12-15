@@ -7,7 +7,6 @@ local Sprites = require("src/core/sprites")
 local Tooltip = require("src/tooltip")
 local Wheel = require("src/core/wheel")
 local Components = require("src/core/components")
-local WorldMap = require("src/core/world_map")
 
 local CollapseButton = {}
 CollapseButton.__index = CollapseButton
@@ -64,6 +63,7 @@ local function buildCollapseButton(parent, text, options)
 
     self.interfaceID = parent.interfaceID
     self.root = Components.newContent(parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(width, SEGMENT_SIZE, options.widthAnchor or 0, 0)
     Wheel.bind(self.root, options)
@@ -112,25 +112,25 @@ local function buildCollapseButton(parent, text, options)
         return rootX + (self.content.x or 0) + (target.x or 0), rootY + (self.content.y or 0) + (target.y or 0)
     end, parentContext)
 
-    self.root:Subscribe(ui.Hook.ONMOUSEOVER, function()
+    Components.subscribe(self.root, ui.Hook.ONMOUSEOVER, "prettyui_control", function()
         if self.disabled then return false end
         self.hovered = true
         self:_UpdateState()
         return true
     end)
-    self.root:Subscribe(ui.Hook.ONMOUSELEAVE, function()
+    Components.subscribe(self.root, ui.Hook.ONMOUSELEAVE, "prettyui_control", function()
         self.hovered = false
         self.pressed = false
         self:_UpdateState()
         return true
     end)
-    self.root:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(self.root, ui.Hook.ONCLICK, "prettyui_control", function()
         if self.disabled then return false end
         self.pressed = true
         self:SetExpanded(not self.expanded)
         return false
     end)
-    self.root:Subscribe(ui.Hook.ONRELEASE, function()
+    Components.subscribe(self.root, ui.Hook.ONRELEASE, "prettyui_control", function()
         self.pressed = false
         self:_UpdateState()
         return false
@@ -280,20 +280,29 @@ function CollapseButton:_UpdateState()
 end
 
 function CollapseButton:Destroy()
-    local loaded = ui.Interfaces:GetInterface(self.interfaceID) ~= nil
+    if self._destroying then return end
+    self._destroying = true
+    Tooltip.releaseOwner(self)
+    self._destroyingManagedFlow = true
+    local problem
+    local function drain(callback, ...)
+        local ok, failure = Components.tryCleanup(callback, ...)
+        if not ok and problem == nil then problem = failure end
+    end
+    if self.content then drain(Tooltip.destroyOwned, self.content) end
     if self.content then
-        Tooltip.unregisterContext(self.content)
+        drain(Tooltip.unregisterContext, self.content)
         self.contentTooltipContext = nil
     end
-    Layout.destroyManaged(self)
+    drain(Layout.destroyManaged, self)
     self.equalizedButtons = {}
     Tooltip.unbind(self)
     if self.root then
-        WorldMap.untrack(self.root)
-        if loaded then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
         self.content = nil
     end
+    if problem ~= nil then error(problem, 0) end
 end
 
 return CollapseButton

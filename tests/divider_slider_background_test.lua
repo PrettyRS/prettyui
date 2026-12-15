@@ -5,7 +5,7 @@ local function expect(actual, expected, message)
 end
 
 local function component(parent, categoryID, dynamicID)
-    local value = {}
+    local value = { subscriptions = {} }
     function value:SetPos(x, y, xAnchor, yAnchor)
         self.x, self.y, self.xAnchor, self.yAnchor = x, y, xAnchor, yAnchor
     end
@@ -15,7 +15,11 @@ local function component(parent, categoryID, dynamicID)
     end
     function value:SetX(x) self.x = x end
     function value:SetWidth(width) self.width = width end
-    function value.Subscribe() end
+    function value:Subscribe(hook, key, callback)
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][key] = callback
+    end
+    function value:Unsubscribe(hook, key) self.subscriptions[hook][key] = nil end
     function value.MoveToBack() end
     function value.MoveToFront() end
     function value:Destroy() self.destroyed = true end
@@ -53,6 +57,9 @@ package.loaded["src/tooltip"] = {
     bind = function() end,
     unbind = function() end,
     getContext = function() return nil end,
+    own = function() end,
+    releaseOwner = function() end,
+    destroyOwned = function() end,
 }
 package.loaded["src/core/wheel"] = { bind = function() end }
 package.loaded["src/core/cursor"] = { apply = function() end }
@@ -71,8 +78,8 @@ local host = setmetatable({
 }, { __index = Host })
 function host:SetContentHeight(height) self.contentHeight = height end
 function host:RefreshRowBackgrounds()
-    RowBackgrounds.clear(self.rowBackgrounds, self.interfaceID)
-    self.rowBackgrounds = RowBackgrounds.apply(self.content, 320, self, self.rowBackgroundColours, false)
+    self.rowBackgrounds =
+        RowBackgrounds.apply(self.content, 320, self, self.rowBackgroundColours, false, self.rowBackgrounds)
 end
 Layout.configure(host)
 

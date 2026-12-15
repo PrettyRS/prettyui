@@ -4,7 +4,6 @@ local Tooltip = require("src/tooltip")
 local Wheel = require("src/core/wheel")
 local clamp = require("src/core/math").clamp
 local Components = require("src/core/components")
-local WorldMap = require("src/core/world_map")
 
 local OrderedComboBox = {}
 OrderedComboBox.__index = OrderedComboBox
@@ -69,6 +68,7 @@ end
 
 local function buildHeader(self, parent, options)
     self.root = Components.new(ui.Layer, parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root:SetPos(options.x or 0, options.y or 0, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(
         options.width or DEFAULT_WIDTH,
@@ -148,11 +148,11 @@ local function buildOrderedComboBox(parent, options, overlayParent, policy)
     })
     Components.setHidden(self.dropdown.root, true)
 
-    self.input:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(self.input, ui.Hook.ONCLICK, "prettyui_control", function()
         if not self.disabled then self:_Open() end
         return false
     end)
-    self.button:Subscribe(ui.Hook.ONCLICK, function()
+    Components.subscribe(self.button, ui.Hook.ONCLICK, "prettyui_control", function()
         if self.disabled then return false end
         if self.open then
             self:_Close()
@@ -161,7 +161,7 @@ local function buildOrderedComboBox(parent, options, overlayParent, policy)
         end
         return false
     end)
-    self.input:Subscribe(ui.Hook.ONCONTENTCHANGED, function(_, reason, content)
+    Components.subscribe(self.input, ui.Hook.ONCONTENTCHANGED, "prettyui_control", function(_, reason, content)
         for index, pending in ipairs(self._pendingInputContents) do
             if pending == content then
                 -- Content events are asynchronous and some client builds omit
@@ -265,10 +265,12 @@ end
 
 function OrderedComboBox:_Filter(value)
     local query = string.lower(tostring(value or ""))
+    local visibleByID = {}
     for _, entry in ipairs(self.entries) do
         entry.visible = query == "" or string.find(string.lower(entry.label), query, 1, true) ~= nil
-        self.dropdown:SetEntryVisible(entry.id, entry.visible)
+        visibleByID[entry.id] = entry.visible
     end
+    self.dropdown:_SetEntriesVisible(visibleByID)
     if self.selectedID and self.entriesByID[self.selectedID] and self.entriesByID[self.selectedID].visible then
         self.dropdown:SetSelected(self.selectedID, true, false)
     end
@@ -383,6 +385,7 @@ function OrderedComboBox:SetTooltip(value)
 end
 
 function OrderedComboBox:Destroy()
+    Tooltip.releaseOwner(self)
     if self._scrollController then
         self._scrollController:UnregisterClipTarget(self)
         self._scrollController = nil
@@ -396,8 +399,7 @@ function OrderedComboBox:Destroy()
         self.dropdown = nil
     end
     if self.root then
-        WorldMap.untrack(self.root)
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
     end
     self.entries = {}

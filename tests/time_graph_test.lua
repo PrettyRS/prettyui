@@ -12,9 +12,6 @@ function methods:SetSize(w, h, wa, ha)
     self.w, self.h, self.wa, self.ha = w, h, wa or 0, ha or 0
 end
 function methods:Subscribe(hook, name, callback)
-    if callback == nil then
-        callback, name = name, "default"
-    end
     self.hooks[hook] = self.hooks[hook] or {}
     self.hooks[hook][name] = callback
 end

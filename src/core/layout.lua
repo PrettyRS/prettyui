@@ -1,3 +1,4 @@
+local Components = require("src/core/components")
 local Layout = {}
 
 local DEFAULT_PADDING = 14
@@ -137,10 +138,14 @@ function Layout.manage(owner, component, placement)
     -- Component:Destroy() removes the native UI object, but the flow layout also
     -- needs to forget its row. Decorate managed Lua components so callers do not
     -- need a separate layout cleanup operation.
-    if type(component) == "table" and type(component.Destroy) == "function" then
+    if type(component) == "table" and component.root ~= nil and type(component.Destroy) == "function" then
         local destroy = component.Destroy
         component.Destroy = function(self, ...)
-            if owner._destroyingManagedFlow ~= true then Layout.remove(owner, self) end
+            local ok, failure = pcall(Layout.remove, owner, self)
+            if not ok then
+                pcall(destroy, self, ...)
+                error(failure, 0)
+            end
             return destroy(self, ...)
         end
     end
@@ -158,7 +163,7 @@ function Layout.track(owner, component, placement)
 end
 
 local function componentRoot(component)
-    return component and (component.root or component) or nil
+    return component and (type(component) == "table" and component.root or component) or nil
 end
 
 local function flowHeight(root, placement)
@@ -237,7 +242,9 @@ function Layout.remove(owner, component)
         end
     end
 
-    if removed and ui.Interfaces:GetInterface(owner.interfaceID) ~= nil then reflow(owner) end
+    if removed and owner._destroyingManagedFlow ~= true and ui.Interfaces:GetInterface(owner.interfaceID) ~= nil then
+        reflow(owner)
+    end
     return removed
 end
 
@@ -311,14 +318,22 @@ end
 
 function Layout.destroyManaged(owner)
     local entries = owner._managedFlowEntries or {}
-    local loaded = ui.Interfaces:GetInterface(owner._scroll and owner._scroll.interfaceID or owner.interfaceID) ~= nil
+    local wasDestroying = owner._destroyingManagedFlow
     owner._destroyingManagedFlow = true
-    for index = #entries, 1, -1 do
-        local entry = entries[index]
-        if not entry.native or loaded then entry.component:Destroy() end
+    local first
+    while #entries > 0 do
+        local entry = table.remove(entries)
+        local ok, failure
+        if entry.native then
+            ok, failure = pcall(Components.destroy, entry.component, owner.interfaceID)
+        else
+            ok, failure = pcall(entry.component.Destroy, entry.component)
+        end
+        if not ok and first == nil then first = failure end
     end
-    owner._destroyingManagedFlow = nil
     owner._managedFlowEntries = {}
+    owner._destroyingManagedFlow = wasDestroying
+    if first ~= nil then error(first, 0) end
 end
 
 return Layout

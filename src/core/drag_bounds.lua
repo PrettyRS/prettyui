@@ -1,5 +1,6 @@
 local clamp = require("src/core/math").clamp
 local WorldMap = require("src/core/world_map")
+local Components = require("src/core/components")
 
 local DragBounds = {}
 DragBounds.__index = DragBounds
@@ -22,7 +23,7 @@ function DragBounds.new(parent, root, onResize, edgeOffsets, isSuspended)
         rootHeight = root.height,
     }, DragBounds)
     self:RememberPosition()
-    parent:Subscribe(ui.Hook.ONRESIZE, self.hookID, function()
+    Components.subscribe(parent, ui.Hook.ONRESIZE, self.hookID, function()
         self:Refresh()
         return true
     end)
@@ -96,9 +97,7 @@ function DragBounds:Clamp()
 end
 
 function DragBounds:Destroy()
-    if self.parent and ui.Interfaces:GetInterface(self.interfaceID) ~= nil then
-        self.parent:Unsubscribe(ui.Hook.ONRESIZE, self.hookID)
-    end
+    Components.unsubscribe(self.parent, ui.Hook.ONRESIZE, self.hookID)
     self.parent = nil
     self.root = nil
     self.isSuspended = nil

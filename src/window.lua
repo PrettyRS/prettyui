@@ -1,4 +1,5 @@
 local Components = require("src/core/components")
+local Lifetime = require("src/core/component_lifetime")
 local clamp = require("src/core/math").clamp
 local Sprites = require("src/core/sprites")
 local ContentMethods = require("src/core/content_methods")
@@ -123,6 +124,7 @@ local function buildWindow(parent, options)
     self.rowBackgrounds = {}
 
     self.root = Components.newContent(parent, options)
+    Tooltip.own(self, self.root, parent)
     self.root.clickthrough = false
     self.root:SetPos(options.x or 80, options.y or 80, options.xAnchor or 0, options.yAnchor or 0)
     self.root:SetSize(
@@ -236,7 +238,12 @@ local function buildWindow(parent, options)
                 self.dragFeedback = nil
             end
             InterfaceMouse.EndCapture(self.titleDrag)
-            if self.root and self.titleDrag and ui.Interfaces:GetInterface(self.interfaceID) ~= nil then
+            if
+                self.root
+                and self.titleDrag
+                and Lifetime.available(Lifetime.scope(self.root))
+                and Lifetime.available(Lifetime.scope(self.titleDrag))
+            then
                 self.titleDrag:SetPos(self.root.x, self.root.y)
                 self.titleDrag:SetSize(self.root.width - CLOSE_SIZE - 14, TITLE_HEIGHT)
                 self:_SyncOverlays(false)
@@ -276,7 +283,7 @@ local function buildWindow(parent, options)
             return false
         end
 
-        self.titleDrag:Subscribe(ui.Hook.ONCLICK, function(component, x, y)
+        Components.subscribe(self.titleDrag, ui.Hook.ONCLICK, "prettyui_control", function(component, x, y)
             -- A locked interface still raises the window on a title click; it just stays put.
             if self.locked then
                 self.root:MoveToFront()
@@ -296,9 +303,9 @@ local function buildWindow(parent, options)
             self.titleDrag:MoveToFront()
             return false
         end)
-        self.titleDrag:Subscribe(ui.Hook.ONHOLD, moveDrag)
-        self.titleDrag:Subscribe(ui.Hook.ONRELEASE, finishDrag)
-        self.titleDrag:Subscribe(ui.Hook.ONDRAGCOMPLETE, finishDrag)
+        Components.subscribe(self.titleDrag, ui.Hook.ONHOLD, "prettyui_control", moveDrag)
+        Components.subscribe(self.titleDrag, ui.Hook.ONRELEASE, "prettyui_control", finishDrag)
+        Components.subscribe(self.titleDrag, ui.Hook.ONDRAGCOMPLETE, "prettyui_control", finishDrag)
         self.dragBounds = DragBounds.new(self.parent, self.root, function(dx, dy)
             if dragStart then
                 dragStart.windowX = dragStart.windowX + dx
@@ -338,19 +345,23 @@ local function buildWindow(parent, options)
         self.closeSprite.clickthrough = true
         self.closeSprite:SetPos(1, 1)
         self.closeSprite:SetSize(CLOSE_SIZE - 2, CLOSE_SIZE - 2)
-        self.closeButton:Subscribe(
+        Components.subscribe(
+            self.closeButton,
             ui.Hook.ONMOUSEOVER,
+            "prettyui_control",
             function()
                 self.closeSprite.spriteID = Sprites.CLOSE_ACTIVE
             end
         )
-        self.closeButton:Subscribe(
+        Components.subscribe(
+            self.closeButton,
             ui.Hook.ONMOUSELEAVE,
+            "prettyui_control",
             function()
                 self.closeSprite.spriteID = Sprites.CLOSE
             end
         )
-        self.closeButton:Subscribe(ui.Hook.ONCLICK, function()
+        Components.subscribe(self.closeButton, ui.Hook.ONCLICK, "prettyui_control", function()
             self:Close()
             return false
         end)
@@ -395,7 +406,7 @@ local function buildWindow(parent, options)
             if self._stopDrag then self._stopDrag() end
             if self.resize then self.resize:Cancel() end
             if self.content then Tooltip.hideContextTooltips(self.content) end
-        elseif self.root and ui.Interfaces:GetInterface(self.interfaceID) ~= nil then
+        elseif self.root and Lifetime.available(Lifetime.scope(self.root)) then
             if self.dragBounds then self.dragBounds:Refresh() end
             self:_SyncOverlays(self.root.hidden == true)
         end
@@ -418,12 +429,12 @@ function Window:_WatchNativeTransparency()
 end
 
 function Window:_SetBackgroundTransparency(transparency)
-    if ui.Interfaces:GetInterface(self.interfaceID) == nil then return end
+    if self.background == nil or not Lifetime.available(Lifetime.scope(self.background)) then return end
     self.background.alpha = 1 - transparency
 end
 
 function Window:_SetLocked(locked)
-    if self.locked == locked or ui.Interfaces:GetInterface(self.interfaceID) == nil then return end
+    if self.locked == locked or not self.root or not Lifetime.available(Lifetime.scope(self.root)) then return end
     self.locked = locked
     if locked then
         if self._stopDrag then self._stopDrag() end
@@ -485,13 +496,13 @@ function Window:RefreshLayout()
 end
 
 function Window:RefreshRowBackgrounds()
-    RowBackgrounds.clear(self.rowBackgrounds, self.interfaceID)
     self.rowBackgrounds = RowBackgrounds.apply(
         self.content,
         self._scroll.height,
         self,
         self.rowBackgroundColours,
-        self.rowBackgroundEdgeToEdge
+        self.rowBackgroundEdgeToEdge,
+        self.rowBackgrounds
     )
 end
 
@@ -502,7 +513,6 @@ Scroll.install(Window)
 
 function Window:_RegisterOverlay(component, isVisible, layout)
     self.overlays[component] = {
-        interfaceID = component.interfaceID,
         isVisible = isVisible,
         layout = layout,
     }
@@ -513,9 +523,9 @@ function Window:_UnregisterOverlay(component)
 end
 
 function Window:_SyncOverlays(hidden)
-    if self.root == nil or ui.Interfaces:GetInterface(self.interfaceID) == nil then return end
+    if self.root == nil or not Lifetime.available(Lifetime.scope(self.root)) then return end
     for component, overlay in pairs(self.overlays) do
-        if ui.Interfaces:GetInterface(overlay.interfaceID) ~= nil then
+        if Lifetime.available(Lifetime.scope(component)) then
             if not hidden and overlay.layout then overlay.layout() end
             Components.setHidden(component, hidden or (overlay.isVisible and not overlay.isVisible() or false))
             if not component.hidden then component:MoveToFront() end
@@ -525,7 +535,7 @@ function Window:_SyncOverlays(hidden)
 end
 
 function Window:Show()
-    if self.root == nil or ui.Interfaces:GetInterface(self.interfaceID) == nil then return end
+    if self.root == nil or not Lifetime.available(Lifetime.scope(self.root)) then return end
     Components.setHidden(self.root, false)
     self.root:MoveToFront()
     if self.titleDrag then
@@ -540,7 +550,7 @@ function Window:Hide()
     if self._stopDrag then self._stopDrag() end
     if self.resize then self.resize:Cancel() end
     if self.content then Tooltip.hideContextTooltips(self.content) end
-    if self.root == nil or ui.Interfaces:GetInterface(self.interfaceID) == nil then return end
+    if self.root == nil or not Lifetime.available(Lifetime.scope(self.root)) then return end
     Components.setHidden(self.root, true)
     if self.titleDrag then Components.setHidden(self.titleDrag, true) end
     self:_SyncOverlays(true)
@@ -557,6 +567,19 @@ function Window:Close()
 end
 
 function Window:Destroy()
+    if self._destroying then return end
+    self._destroying = true
+    Tooltip.releaseOwner(self)
+    if self._stopDrag then self._stopDrag() end
+    self._stopDrag = nil
+    if self.resize then self.resize:Cancel() end
+    self._destroyingManagedFlow = true
+    local problem
+    local function drain(callback, ...)
+        local ok, failure = Components.tryCleanup(callback, ...)
+        if not ok and problem == nil then problem = failure end
+    end
+    if self.root then drain(Tooltip.destroyOwned, self.root) end
     WorldMap.unwatch(self)
     NativeInterfaceSettings.unwatchTransparency(self)
     NativeInterfaceSettings.unwatchMovementLock(self)
@@ -568,16 +591,14 @@ function Window:Destroy()
         self.dragBounds:Destroy()
         self.dragBounds = nil
     end
-    if self._stopDrag then self._stopDrag() end
-    self._stopDrag = nil
     self:_SyncOverlays(true)
     RowBackgrounds.clear(self.rowBackgrounds, self.interfaceID)
     self.rowBackgrounds = {}
     if self.content then
-        Tooltip.unregisterContext(self.content)
+        drain(Tooltip.unregisterContext, self.content)
         self.tooltipContext = nil
     end
-    Layout.destroyManaged(self)
+    drain(Layout.destroyManaged, self)
     Tooltip.unbind(self)
     Snap.unregister(self)
     if self._scroll then
@@ -587,17 +608,18 @@ function Window:Destroy()
         self.content = nil
     end
     if self.root then
-        WorldMap.untrack(self.root)
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.root:Destroy() end
+        Components.destroy(self.root, self.interfaceID)
         self.root = nil
     end
     if self.titleDrag then
-        WorldMap.untrack(self.titleDrag)
         InterfaceMouse.EndCapture(self.titleDrag)
-        if ui.Interfaces:GetInterface(self.interfaceID) ~= nil then self.titleDrag:Destroy() end
+        Components.destroy(self.titleDrag, self.interfaceID)
         self.titleDrag = nil
     end
     self.overlays = {}
+    self.onClose = nil
+    self.onPositionChange = nil
+    if problem ~= nil then error(problem, 0) end
 end
 
 return Window

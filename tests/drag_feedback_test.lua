@@ -22,7 +22,6 @@ local function component(parent, kind, categoryID, dynamicID)
         kind = kind,
         children = {},
         subscriptions = {},
-        namedSubscriptions = {},
         x = 0,
         y = 0,
         width = 0,
@@ -37,7 +36,7 @@ local function component(parent, kind, categoryID, dynamicID)
         self.y = y + ((parent and parent.height or 0) * (yAnchor or 0))
     end
     function result:EmitResize()
-        for _, callback in pairs(self.namedSubscriptions[ui.Hook.ONRESIZE] or {}) do
+        for _, callback in pairs(self.subscriptions[ui.Hook.ONRESIZE] or {}) do
             callback(self)
         end
     end
@@ -61,20 +60,11 @@ local function component(parent, kind, categoryID, dynamicID)
         self.scrollX, self.scrollY = x, y
     end
     function result:Subscribe(hook, name, callback)
-        if callback then
-            self.namedSubscriptions[hook] = self.namedSubscriptions[hook] or {}
-            self.namedSubscriptions[hook][name] = callback
-        else
-            self.subscriptions[hook] = name
-        end
+        self.subscriptions[hook] = self.subscriptions[hook] or {}
+        self.subscriptions[hook][name] = callback
     end
     function result:Unsubscribe(hook, name)
-        if name then
-            if self.namedSubscriptions[hook] then self.namedSubscriptions[hook][name] = nil end
-        else
-            self.subscriptions[hook] = nil
-            self.namedSubscriptions[hook] = nil
-        end
+        if self.subscriptions[hook] then self.subscriptions[hook][name] = nil end
     end
     function result:MoveToFront()
         assert(not self.destroyed, "raising a destroyed component")
@@ -162,9 +152,19 @@ local function setAlt(value)
     end
 end
 
+local pressOrigins = setmetatable({}, { __mode = "k" })
 local function fire(target, hook, ...)
-    local callback = assert(target.subscriptions[hook], "missing drag hook " .. tostring(hook))
+    if hook == ui.Hook.ONCLICK then pressOrigins[target] = { x = target.x, y = target.y } end
+    local callback = assert(
+        target.subscriptions[hook] and target.subscriptions[hook].prettyui_control,
+        "missing drag hook " .. tostring(hook)
+    )
     return callback(target, ...)
+end
+
+local function moveFromPress(target, hook, x, y)
+    local origin = assert(pressOrigins[target], "movement requires a prior press")
+    return fire(target, hook, origin.x + x - target.x, origin.y + y - target.y)
 end
 
 local function rect(root)
@@ -211,7 +211,7 @@ local function startDrag(owner, root, target)
     local initial = rect(root)
     fire(target, ui.Hook.ONCLICK, 12, 9)
     expect(owner.dragFeedback, nil, "press alone does not display drag borders")
-    fire(target, ui.Hook.ONHOLD, 12, 9)
+    moveFromPress(target, ui.Hook.ONHOLD, 12, 9)
     local feedback = assert(owner.dragFeedback, "holding displays drag borders")
     local origin, active = feedback.origin, feedback.active
     expect(origin.parent, root.parent, "origin uses the moving surface's parent")
@@ -225,8 +225,8 @@ local function startDrag(owner, root, target)
     expectNativeFrame(origin, "RS3_FEEDBACK_POSITION_FRAME", "origin uses native white artwork")
     expectNativeFrame(active, "RS3_FEEDBACK_FINAL_FRAME", "active uses native gold artwork")
 
-    -- Hook coordinates retain the capture origin when the drag target expands.
-    fire(target, ui.Hook.ONHOLD, 49, 32)
+    -- Keep the physical pointer path continuous as native hook coordinates rebase.
+    moveFromPress(target, ui.Hook.ONHOLD, 49, 32)
     expectRect(root, {
         x = initial.x + 37,
         y = initial.y + 23,
@@ -237,7 +237,7 @@ local function startDrag(owner, root, target)
     expectRect(active, rect(root), "active border follows the moved surface")
     expect(siblingIndex(active) > siblingIndex(root), true, "active border draws above the surface")
 
-    fire(target, ui.Hook.ONHOLD, 12, 9)
+    moveFromPress(target, ui.Hook.ONHOLD, 12, 9)
     expectRect(root, {
         x = initial.x,
         y = initial.y,
@@ -309,7 +309,7 @@ for _, hook in ipairs({ ui.Hook.ONRELEASE, ui.Hook.ONDRAGCOMPLETE }) do
     fire(window.titleDrag, hook)
     expectRemoved(window, feedback, "window release/completion")
     local stopped = rect(window.root)
-    fire(window.titleDrag, ui.Hook.ONHOLD, 100, 100)
+    moveFromPress(window.titleDrag, ui.Hook.ONHOLD, 100, 100)
     expectRect(window.root, stopped, "released window ignores further hold events")
     expect(window.dragFeedback, nil, "released window cannot restart without a press")
 end
@@ -338,7 +338,7 @@ expect(hidingWindow.root.hidden, true, "Hide hides the window")
 expect(hidingWindow.titleDrag.hidden, true, "Hide hides the title bar")
 expect(hidingWindow.resize.handles.n.hidden, true, "Hide hides the resize handles")
 local hiddenAt = rect(hidingWindow.root)
-fire(hidingWindow.titleDrag, ui.Hook.ONHOLD, 80, 60)
+moveFromPress(hidingWindow.titleDrag, ui.Hook.ONHOLD, 80, 60)
 expectRect(hidingWindow.root, hiddenAt, "a hidden window ignores holds")
 hidingWindow:Show()
 expect(hidingWindow.titleDrag.hidden, false, "Show restores the title bar")
@@ -402,7 +402,7 @@ expect(panel.dockDragLayer.hidden, true, "Alt loss hides the drag input layer")
 setAlt(true)
 feedback = startDrag(panel, panel.dock.root, panel.dockDragLayer)
 altDown = false
-fire(panel.dockDragLayer, ui.Hook.ONHOLD, 80, 40)
+moveFromPress(panel.dockDragLayer, ui.Hook.ONHOLD, 80, 40)
 expectRemoved(panel, feedback, "Alt loss during a hold")
 setAlt(false)
 setAlt(true)
@@ -481,8 +481,8 @@ end
 local thumbCapture = scrolledWindow._scroll.thumbDrag
 expect(thumbCapture.parent, scrolledWindow.resize.handles.e.parent, "the thumb capture is beside the resize edges")
 fire(thumbCapture, ui.Hook.ONCLICK, 1, 1)
-fire(thumbCapture, ui.Hook.ONHOLD, 1, 1)
-fire(thumbCapture, ui.Hook.ONHOLD, 1, 41)
+moveFromPress(thumbCapture, ui.Hook.ONHOLD, 1, 1)
+moveFromPress(thumbCapture, ui.Hook.ONHOLD, 1, 41)
 expect(scrolledWindow.scrollY > 0, true, "the thumb drag scrolls")
 for key, handle in pairs(scrolledWindow.resize.handles) do
     expect(isAbove(thumbCapture, handle), true, "scrolling keeps the thumb capture above the " .. key .. " edge")
@@ -635,10 +635,10 @@ local function exerciseBounds(owner, root, target, bounds, edges)
     local initial = rect(root)
     local parentWidth, parentHeight = bounds.width, bounds.height
     fire(target, ui.Hook.ONCLICK, 12, 9)
-    fire(target, ui.Hook.ONHOLD, 12, 9)
+    moveFromPress(target, ui.Hook.ONHOLD, 12, 9)
     local currentFeedback = owner.dragFeedback
     local function move(x, y, expectedX, expectedY)
-        fire(target, ui.Hook.ONHOLD, x, y)
+        moveFromPress(target, ui.Hook.ONHOLD, x, y)
         expect(root.x, expectedX, "horizontal movement stays inside the containing area")
         expect(root.y, expectedY, "vertical movement stays inside the containing area")
         expectRect(currentFeedback.active, rect(root), "gold frame follows the clamped surface")
@@ -834,9 +834,9 @@ end
 local function exerciseRelativeDrag(owner, root, target)
     setAlt(true)
     fire(target, ui.Hook.ONCLICK, 12, 9)
-    fire(target, ui.Hook.ONHOLD, 12, 9)
+    moveFromPress(target, ui.Hook.ONHOLD, 12, 9)
     -- Move from center to a quarter of the available travel on both axes.
-    fire(target, ui.Hook.ONHOLD, -163, -116)
+    moveFromPress(target, ui.Hook.ONHOLD, -163, -116)
     expect(root.x, 175, "drag establishes a new horizontal relative position")
     expect(root.y, 125, "drag establishes a new vertical relative position")
     local origin = rect(owner.dragFeedback.origin)
@@ -846,7 +846,7 @@ local function exerciseRelativeDrag(owner, root, target)
     expectRect(owner.dragFeedback.active, rect(root), "gold frame follows relative resize")
     expectRect(owner.dragFeedback.origin, origin, "white frame retains the drag origin")
     expect(target.x, 0, "relative resize preserves expanded capture")
-    fire(target, ui.Hook.ONHOLD, -163, -116)
+    moveFromPress(target, ui.Hook.ONHOLD, -163, -116)
     expect(root.x, 100, "stationary pointer does not undo horizontal resize adjustment")
     expect(root.y, 75, "stationary pointer does not undo vertical resize adjustment")
     fire(target, ui.Hook.ONRELEASE)
@@ -968,7 +968,7 @@ expect(livePanel.overlay.root.y, 250, "hidden popout retains vertical placement 
 
 setAlt(true)
 fire(livePanel.overlayDragLayer, ui.Hook.ONCLICK, 12, 9)
-fire(livePanel.overlayDragLayer, ui.Hook.ONHOLD, 12, 9)
+moveFromPress(livePanel.overlayDragLayer, ui.Hook.ONHOLD, 12, 9)
 local liveOrigin = rect(livePanel.dragFeedback.origin)
 liveArea.width, liveArea.height = 500, 350
 tickPanels()
@@ -976,7 +976,7 @@ expect(livePanel.overlay.root.x, 100, "active drag responds to viewport shrink w
 expect(livePanel.overlay.root.y, 75, "active drag responds to late vertical shrink")
 expectRect(livePanel.dragFeedback.active, rect(livePanel.overlay.root), "late resize updates the gold frame")
 expectRect(livePanel.dragFeedback.origin, liveOrigin, "late resize preserves the white reference")
-fire(livePanel.overlayDragLayer, ui.Hook.ONHOLD, 12, 9)
+moveFromPress(livePanel.overlayDragLayer, ui.Hook.ONHOLD, 12, 9)
 expect(livePanel.overlay.root.x, 100, "stationary hold does not undo a polled resize")
 expect(livePanel.overlay.root.y, 75, "stationary hold preserves the corrected vertical position")
 fire(livePanel.overlayDragLayer, ui.Hook.ONRELEASE)
@@ -1007,7 +1007,7 @@ local function exercisePositionCallback(create, poppedOut)
     local function begin()
         setAlt(true)
         fire(target, ui.Hook.ONCLICK, 12, 9)
-        fire(target, ui.Hook.ONHOLD, 12, 9)
+        moveFromPress(target, ui.Hook.ONHOLD, 12, 9)
     end
     expect(#events, 0, "construction does not emit position changes")
     simpleClick(owner, root, target)
@@ -1017,9 +1017,9 @@ local function exercisePositionCallback(create, poppedOut)
     expect(#events, 0, "clicks and stationary drags do not notify")
 
     begin()
-    fire(target, ui.Hook.ONHOLD, 49, 32)
-    fire(target, ui.Hook.ONHOLD, 89, 62)
-    fire(target, ui.Hook.ONHOLD, 89, 62)
+    moveFromPress(target, ui.Hook.ONHOLD, 49, 32)
+    moveFromPress(target, ui.Hook.ONHOLD, 89, 62)
+    moveFromPress(target, ui.Hook.ONHOLD, 89, 62)
     expect(#events, 0, "movement does not notify while dragging")
     fire(target, ui.Hook.ONRELEASE)
     expect(#events, 1, "release commits one position change")
@@ -1030,8 +1030,8 @@ local function exercisePositionCallback(create, poppedOut)
 
     begin()
     local moveHook = poppedOut == nil and ui.Hook.ONHOLD or ui.Hook.ONDRAG
-    fire(target, moveHook, -10000, -10000)
-    fire(target, moveHook, -9999, -9999)
+    moveFromPress(target, moveHook, -10000, -10000)
+    moveFromPress(target, moveHook, -9999, -9999)
     expect(#events, 1, "clamped movement does not notify while dragging")
     fire(target, ui.Hook.ONDRAGCOMPLETE)
     expect(#events, 2, "drag completion alone commits the position")
@@ -1041,7 +1041,7 @@ local function exercisePositionCallback(create, poppedOut)
     fire(target, ui.Hook.ONRELEASE)
     expect(#events, 2, "release after drag completion does not notify twice")
     begin()
-    fire(target, moveHook, -10000, -10000)
+    moveFromPress(target, moveHook, -10000, -10000)
     fire(target, ui.Hook.ONRELEASE)
     expect(#events, 2, "a fully clamped drag does not notify")
     callbackArea:SetSize(1200, 800)
@@ -1053,7 +1053,7 @@ local function exercisePositionCallback(create, poppedOut)
     fire(target, ui.Hook.ONRELEASE)
     expect(#events, 2, "parent resizing during an unmoved drag does not notify")
     begin()
-    fire(target, ui.Hook.ONHOLD, 49, 32)
+    moveFromPress(target, ui.Hook.ONHOLD, 49, 32)
     callbackArea:SetSize(1600, 1000)
     expect(#events, 2, "parent resizing during a moved drag does not notify early")
     local finalX, finalY = root.x, root.y
@@ -1064,7 +1064,7 @@ local function exercisePositionCallback(create, poppedOut)
 
     if poppedOut ~= nil then
         begin()
-        fire(target, moveHook, 49, 32)
+        moveFromPress(target, moveHook, 49, 32)
         setAlt(false)
         expect(#events, 4, "Alt release commits a panel drag without a pointer event")
         fire(target, ui.Hook.ONRELEASE)
@@ -1072,9 +1072,9 @@ local function exercisePositionCallback(create, poppedOut)
         setAlt(false)
         expect(#events, 4, "pointer completion and polling do not duplicate Alt release")
         begin()
-        fire(target, moveHook, 49, 32)
+        moveFromPress(target, moveHook, 49, 32)
         altDown = false
-        fire(target, moveHook, 89, 62)
+        moveFromPress(target, moveHook, 89, 62)
         expect(#events, 5, "pointer-observed Alt release commits the drag")
         setAlt(false)
         expect(#events, 5, "polling after pointer-observed Alt release does not duplicate")
@@ -1082,7 +1082,7 @@ local function exercisePositionCallback(create, poppedOut)
 
     local beforeCancel = #events
     begin()
-    fire(target, ui.Hook.ONHOLD, 49, 32)
+    moveFromPress(target, ui.Hook.ONHOLD, 49, 32)
     if poppedOut == nil then
         owner:Close()
         owner:Show()
@@ -1097,7 +1097,7 @@ local function exercisePositionCallback(create, poppedOut)
 
     destroyOnChange = true
     begin()
-    fire(target, ui.Hook.ONHOLD, 49, 32)
+    moveFromPress(target, ui.Hook.ONHOLD, 49, 32)
     expect(#events, beforeCancel, "destructive callback waits for completion")
     if poppedOut == nil then
         fire(target, ui.Hook.ONRELEASE)
@@ -1117,8 +1117,8 @@ local function exercisePositionCallback(create, poppedOut)
         end
     )
     fire(cancelTarget, ui.Hook.ONCLICK, 12, 9)
-    fire(cancelTarget, ui.Hook.ONHOLD, 12, 9)
-    fire(cancelTarget, ui.Hook.ONHOLD, 49, 32)
+    moveFromPress(cancelTarget, ui.Hook.ONHOLD, 12, 9)
+    moveFromPress(cancelTarget, ui.Hook.ONHOLD, 49, 32)
     cancelled:Destroy()
     if cancelCleanup then cancelCleanup() end
 end
