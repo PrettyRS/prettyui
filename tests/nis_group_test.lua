@@ -13,6 +13,31 @@ local function dragTab(f, tab, x, y)
     f.fire(tab, ui.Hook.ONHOLD, 12, 12)
 end
 
+local function checkBottomCornerJoins(f, panel)
+    for _, locked in ipairs({ false, true }) do
+        f:lock(locked)
+        for _, size in ipairs({ { 64, 21 }, { 128, 35 }, { 300, 200 } }) do
+            panel:SetSize(size[1], size[2])
+            local surface = panel.surface
+            f.expect(surface.left.y + surface.left.height, surface.bottomLeft.y, "left border meets bottom corner")
+            f.expect(surface.right.y + surface.right.height, surface.bottomRight.y, "right border meets bottom corner")
+            f.expect(surface.bottomLeft.y + surface.bottomLeft.height, panel.root.height, "left corner meets bottom")
+            f.expect(surface.bottomRight.y + surface.bottomRight.height, panel.root.height, "right corner meets bottom")
+        end
+    end
+end
+
+run("bottom corner borders remain joined when resized, locked, and grouped", function(f)
+    local source, target = pair(f)
+    checkBottomCornerJoins(f, source)
+    f:lock(false)
+    assert(source:DockTo(target))
+    checkBottomCornerJoins(f, source)
+    f:lock(false)
+    source:Undock()
+    checkBottomCornerJoins(f, source)
+end)
+
 run("docking targets the tab band, not the body", function(f)
     local source, target = pair(f)
     f:begin(source)
