@@ -212,3 +212,34 @@ automatically when the end user closes a window with the 'X' button.
 {{% /api-grid %}}
 
 {{% /doc-section %}}
+
+{{% doc-section %}}
+
+## HUD {#hud-api}
+
+```lua
+local gameArea = ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__GAME_AREA)
+local hud = prettyui.HUD.new(gameArea, {
+    x = 80,
+    y = 80,
+    width = 340,
+    height = 180,
+    resizable = true,
+})
+
+local view = prettyui.SimpleView.new(hud.mountPoint, {
+    categoryID = "auto",
+    layout = { startY = 0 },
+})
+hud:Mount(view)
+view:AddTitle("My overlay")
+view:AddSimpleButton("Close", function() hud:Hide() end)
+```
+
+`HUD` is a transparent shell with drag, resize, and UI lock support. Add a
+`SimpleView` or component to `hud.mountPoint` for content. The top 12px is an
+invisible drag handle; set `dragHandleHeight = 0` to disable it. The mount point
+fills the HUD. Set `layout = { startY = 0 }` to remove SimpleView's default
+top padding.
+
+{{% /doc-section %}}

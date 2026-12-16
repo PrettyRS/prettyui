@@ -61,6 +61,7 @@ local PrettyUI = {
     TextField = TextField,
     Tooltip = require("src/tooltip"),
     Window = require("src/window"),
+    HUD = require("src/hud"),
     SimpleView = require("src/simple_view"),
     BuffBar = BuffBar,
 }
