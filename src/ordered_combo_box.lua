@@ -364,7 +364,41 @@ function OrderedComboBox:GetSelectedLabel()
     return self.selectedLabel
 end
 
+-- Hide native dropdown input text that isn't clipped by scrolling
+-- Restore it once the dropdown scrolls back into view
+local function setInputContentClipped(self, clipped)
+    local input = self.input
+    if input == nil or self.root == nil then return end
+    local appearance = self._unclippedAppearance
+    if clipped then
+        if appearance then return end
+        self._unclippedAppearance = {
+            textRGBA = input.text.rgba,
+            isShadowed = input.text.isShadowed,
+            emptyTextRGBA = input.emptyTextRGBA,
+            caretRGBA = input.caretRGBA,
+            errorCaretRGBA = input.errorCaretRGBA,
+            selectionHighlightRGBA = input.selectionHighlightRGBA,
+        }
+        input.text.rgba = 0
+        input.text.isShadowed = false
+        input.emptyTextRGBA = 0
+        input.caretRGBA = 0
+        input.errorCaretRGBA = 0
+        input.selectionHighlightRGBA = 0
+    elseif appearance then
+        input.text.rgba = appearance.textRGBA
+        input.text.isShadowed = appearance.isShadowed
+        input.emptyTextRGBA = appearance.emptyTextRGBA
+        input.caretRGBA = appearance.caretRGBA
+        input.errorCaretRGBA = appearance.errorCaretRGBA
+        input.selectionHighlightRGBA = appearance.selectionHighlightRGBA
+        self._unclippedAppearance = nil
+    end
+end
+
 function OrderedComboBox:_SetContentClipped(clipped)
+    setInputContentClipped(self, clipped)
     self._clipped = clipped or not anchorVisible(self.root)
     if self._clipped and self.open then self:_Close() end
 end
