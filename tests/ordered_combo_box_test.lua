@@ -303,6 +303,63 @@ expect(nestedCombo.open, true, "restored ancestor permits normal dropdown intera
 nestedCombo:Destroy()
 expect(#nestedScroll.clipTargets, 0, "nested target unregisters on destruction")
 
+-- Check the selected word hides when clipped
+local function expectWordAppearance(input, expected, message)
+    expect(input.text.rgba, expected.textRGBA, message .. " (text colour)")
+    expect(input.text.isShadowed, expected.isShadowed, message .. " (text shadow)")
+    expect(input.emptyTextRGBA, expected.emptyTextRGBA, message .. " (placeholder colour)")
+    expect(input.caretRGBA, expected.caretRGBA, message .. " (caret colour)")
+    expect(input.errorCaretRGBA, expected.errorCaretRGBA, message .. " (error caret colour)")
+    expect(input.selectionHighlightRGBA, expected.selectionHighlightRGBA, message .. " (selection colour)")
+end
+local hiddenWord = {
+    textRGBA = 0,
+    isShadowed = false,
+    emptyTextRGBA = 0,
+    caretRGBA = 0,
+    errorCaretRGBA = 0,
+    selectionHighlightRGBA = 0,
+}
+local customWord = {
+    textRGBA = 0x12345680,
+    isShadowed = true,
+    emptyTextRGBA = 0x23456760,
+    caretRGBA = 0x34567840,
+    errorCaretRGBA = 0x56789A80,
+    selectionHighlightRGBA = 0x45678920,
+}
+local function wordCombo(y)
+    local result = OrderedComboBox.new(outerContent, {
+        y = y,
+        height = 30,
+        _scrollController = outerScroll,
+        colour = customWord.textRGBA,
+        placeholderColour = customWord.emptyTextRGBA,
+        caretColour = customWord.caretRGBA,
+        selectionColour = customWord.selectionHighlightRGBA,
+        entries = { { label = "Auto", id = 1, order = 1 }, { label = "Off", id = 2, order = 2 } },
+    })
+    result.input.errorCaretRGBA = customWord.errorCaretRGBA
+    return result
+end
+
+local clippedWord = wordCombo(50)
+expectWordAppearance(clippedWord.input, customWord, "word shows normally before clipping")
+
+clippedWord.root:SetPos(0, 51)
+outerScroll:_RefreshClipTargets()
+expectWordAppearance(clippedWord.input, hiddenWord, "word is hidden when clipped")
+expect(clippedWord.input.content, "Auto", "word is still selected while hidden")
+
+outerScroll:_RefreshClipTargets()
+expectWordAppearance(clippedWord.input, hiddenWord, "word stays hidden when clipped again")
+
+clippedWord.root:SetPos(0, 50)
+outerScroll:_RefreshClipTargets()
+expectWordAppearance(clippedWord.input, customWord, "word returns to its original colours when unclipped")
+
+clippedWord:Destroy()
+
 local ownerWindow = { root = viewRoot, overlays = {} }
 function ownerWindow:_RegisterOverlay(root, isVisible, layout)
     self.overlays[root] = { isVisible = isVisible, layout = layout }
