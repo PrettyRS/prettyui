@@ -272,6 +272,16 @@ local function release(scope, destroyNative, untrack)
     if scope.released or scope.releasing then return end
     scope.releasing = true
     local first = nil
+
+    --Controls were removed outside of prettyui and the id reused so clear old hooks first.
+    if not destroyNative then
+        local stale = {}
+        gather(scope, stale)
+        for _, child in ipairs(stale) do
+            clearHooks(child, nil)
+        end
+    end
+
     if cleanup then first = attempt(first, cleanup, scope.component) end
     -- Consumer destructors can remove scopes; snapshot only after they drain.
     local subtree = {}
