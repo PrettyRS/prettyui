@@ -2,6 +2,8 @@
 local Fixture = {}
 
 function Fixture.new()
+    local oldClassicLock = package.loaded["src/nis/classic_lock"]
+    if oldClassicLock then oldClassicLock.shutdown() end
     local oldNative = package.loaded["src/nis/native"]
     if oldNative then oldNative.shutdown() end
     for name in pairs(package.loaded) do
@@ -449,6 +451,7 @@ function Fixture.run(name, scenario)
         panel:Destroy()
     end
     require("src/nis/native").shutdown()
+    require("src/nis/classic_lock").shutdown()
     print("ok")
 end
 

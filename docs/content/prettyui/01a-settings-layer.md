@@ -7,6 +7,10 @@ weight: 1
 
 ## SettingsLayer {#settings-layer}
 
+PrettyUI's own settings apply to all PrettyUI windows and panels. In Classic UI,
+the global lock button below the world-map control toggles movement and resizing,
+even when no NisPanels are present. Its visibility can be changed in PrettyUI's settings.
+
 Mount a [SimpleView](#scrolling-api) on `event.component` and add PrettyUI settings controls with its `Add...` methods.
 
 Requires the [PrettyUI dependency](#installation) and `"hasSettingsIcon": true` in your manifest.
