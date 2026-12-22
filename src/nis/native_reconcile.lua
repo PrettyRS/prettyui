@@ -93,7 +93,6 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
                 host.flags[#host.flags + 1] = {
                     component = comp,
                     key = identity(comp),
-                    hidden = comp.hidden,
                 }
             end
         end
@@ -211,7 +210,6 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
                 host.flags[#host.flags + 1] = {
                     component = saved.component,
                     key = saved.key,
-                    hidden = saved.hidden,
                 }
             elseif availabilityChanged then
                 saved.baselineReset = true
@@ -429,7 +427,12 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
             saved.sortPending = nil
             return false
         end
-        if captured.signature == oldSignature then saved.sortPending = true end
+        if
+            captured.signature == oldSignature
+            or anchor.signature == oldSignature and Split.reducedRow(anchor, captured)
+        then
+            saved.sortPending = true
+        end
         return saved.sortPending
     end
 
@@ -590,7 +593,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
     end
 
     local function prepareRebuild(group, anchor, preferred)
-        local savedFlags, oldTabs, oldOverflows, nativeTabs = {}, {}, {}, {}
+        local oldTabs, oldOverflows, nativeTabs = {}, {}, {}
         restoreArtwork(group)
         for _, host in ipairs(group.hosts) do
             if host.grouped then
@@ -599,7 +602,6 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
             end
             if host.overflow then host.overflow:Restore() end
             for _, flag in ipairs(host.flags) do
-                if flag.key then savedFlags[flag.key] = flag.hidden end
                 restoreFlag(group, flag)
             end
         end
@@ -622,10 +624,10 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
                 host[key] = nil
             end
         end
-        return savedFlags, oldTabs, oldOverflows, nativeTabs
+        return oldTabs, oldOverflows, nativeTabs
     end
 
-    local function rebuildHosts(group, hosts, previous, preferred, savedFlags)
+    local function rebuildHosts(group, hosts, previous, preferred)
         group.current = nil
         group.hosts = hosts
         for i, host in ipairs(hosts) do
@@ -638,9 +640,6 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
             if host.key == preferred.key then group.current = i end
             createHost(group, host, previous[host.key] and previous[host.key].chrome)
             previous[host.key] = nil -- its chrome was reused; only removed rows remain
-            for _, flag in ipairs(host.flags) do
-                if flag.key and savedFlags[flag.key] ~= nil then flag.hidden = savedFlags[flag.key] end
-            end
         end
         group.current = group.current or selectedFrame(group) or 1
     end
@@ -702,7 +701,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         local split = group.split
         if not split then
             local staying, released, partial = Split.afterRelease(group, found, preferred)
-            if partial then
+            if partial == "one-frame" then
                 -- Draw may run more than once per tick. Bound the wait in case
                 -- the other pages were closed instead of being split off.
                 local tick = actions.logicSequence()
@@ -710,6 +709,9 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
                 if tick - group.splitSince < 4 then return nil end
             else
                 group.splitSince = nil
+                -- A known peer still has the old or reduced tab row. Do not
+                -- discard it just because the selected frame repainted first.
+                if partial == "rebuilding" then return nil end
             end
             if not staying then return ordinaryAnchor(group, found, preferred), nil end
             Split.settle(group, staying, true, released)
@@ -725,6 +727,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
 
     local function waitingForAnchor(group, split)
         -- Selection can hide every resident before the returned frame appears.
+        local waitTicks = 2
         for _, host in pairs(group.frames) do
             local frame = component(host.spec.frame)
             if frame and same(frame.parent, group.area) then
@@ -733,13 +736,16 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
                     group.missingSince = nil
                     return true
                 end
+                -- A standalone frame becoming the selected page exposes its
+                -- strip before the client finishes inserting the other tabs.
+                if tabs and tabs.visible then waitTicks = 8 end
             end
         end
         -- Re-nesting and lock changes can both retire a strip before its
         -- replacement is readable. Draw callbacks must not advance the timeout.
         local tick = actions.logicSequence()
         group.missingSince = group.missingSince or tick
-        return tick - group.missingSince < 2
+        return tick - group.missingSince < waitTicks
     end
 
     local function collectHosts(group, found, anchor)
@@ -781,7 +787,36 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         if matched then return count end
     end
 
+    local function headerSource(group, host, origin)
+        local frame = component(host.spec.frame)
+        if not frame then return false end
+        local at, start = host.chrome.xyGlobal, origin and origin.xyGlobal
+        return start and math.abs(at.x - start.x) <= 1 and math.abs(at.y - start.y) <= 1
+            or frame.isClicked
+            or same(frame.dragConfig.draggedComponent, frame)
+            or same(group.area.dragConfig.draggedComponent, frame)
+    end
+
+    local function movingHeader(group, host)
+        if group.grouped then return false end
+        local origin, guided = Host.layoutGuides()
+        if not guided then
+            group.headerMoving = nil
+            return false
+        end
+        if not group.headerMoving and not headerSource(group, host, origin) then return false end
+        group.headerMoving = true
+        -- Even a move seen only on Draw can reset the wrapper on release.
+        -- Accept only the captured baseline after the guides disappear.
+        for _, saved in ipairs(group.nativeRoots) do
+            saved.baselineReset = true
+        end
+        return true
+    end
+
     local function ownsMerge(group, peer, hosts, anchor)
+        local _, guided = Host.layoutGuides()
+        if guided then return false end
         if not anchor.grouped or anchor.previewIncoming then return false end
         local keys = {}
         for _, host in ipairs(hosts) do
@@ -833,9 +868,17 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
     local function reconcile(group)
         if not live(group) then error("native interface retired") end
         local preferred = group.hosts[group.current]
+        local moving = movingHeader(group, preferred)
         if refreshResidents(group, preferred) then
             group.missingSince = nil
             return false
+        end
+        -- During a header move the client can replace a standalone window's
+        -- hidden strip with an empty or provisional combined row. Keep its
+        -- plugin tabs together until the native drop has actually settled.
+        if moving then
+            group.missingSince = nil
+            return nil
         end
         local found = discover(group.area, group.previewBase or preferred)
         local previous = {}
@@ -868,8 +911,8 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         end
 
         local active = group.active
-        local savedFlags, oldTabs, oldOverflows, nativeTabs = prepareRebuild(group, anchor, preferred)
-        rebuildHosts(group, hosts, previous, preferred, savedFlags)
+        local oldTabs, oldOverflows, nativeTabs = prepareRebuild(group, anchor, preferred)
+        rebuildHosts(group, hosts, previous, preferred)
         rebuildTabs(group, hosts, oldTabs, nativeTabs)
         for _, view in ipairs(oldOverflows) do
             view:Destroy()
@@ -942,7 +985,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         if not ownResize and (not saved.baselineReset or not sameLayout(saved.component, saved.original)) then
             error("native script overwrote tab inset")
         end
-        -- One baseline reset per lock/familiar-availability transition.
+        -- Allow one baseline reset after movement, lock or availability changes.
         -- Keep the allowance across idle ticks for deferred reflow.
         saved.baselineReset = nil
         applyLayout(saved.component, saved.inset)
@@ -1006,7 +1049,14 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         if not host then return false end
         local tabs = ui.Interfaces:GetComponent(host.spec.TABS)
         if not tabs or tabs.visible ~= host.grouped then return true end
-        if not host.grouped then return false end
+        if not host.grouped then
+            -- Draw can translate the chrome before the next Logic tick. Check
+            -- the guide against its original position while we still have it.
+            if not quick and (host.frame.x ~= host.chrome.x or host.frame.y ~= host.chrome.y) then
+                movingHeader(group, host)
+            end
+            return false
+        end
         if
             group.incomingPreview
             and host.key == group.incomingPreview

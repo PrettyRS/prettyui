@@ -25,8 +25,6 @@ function NativeSort.new(Host, View, warn)
     local HEIGHT = Host.HEIGHT
     local WIDTH = Host.WIDTH
     local SEAM = Host.SEAM
-    local restoreArtwork = View.restoreArtwork
-    local hideSeams = View.hideSeams
     local nativePage = View.nativePage
     local selectTab = View.selectTab
     local alignTab = View.alignTab
@@ -752,9 +750,11 @@ function NativeSort.new(Host, View, warn)
                     if group.nativeSort then group.nativeSort.finishing = true end
                     group.nativePress = hook.dragObserved and nativeSortPress(group, hook, x, y) or nil
                     if not group.dead and #group.members > 0 then
+                        -- The client may rebuild the strip before the next Logic
+                        -- tick. Give the native page its content back now, even
+                        -- if tab alignment has to wait for the replacement row.
+                        nativePage(group)
                         group.pending, group.paintPending = true, true
-                        hideSeams(group) -- immediate, before native script/listener processing
-                        restoreArtwork(group)
                     end
                 end)
             )

@@ -42,16 +42,9 @@ function NativeDrop.new(Host, dock, warn)
     local watched = setmetatable({}, { __mode = "k" })
     local listening, gesture, lastFailure, lastHeader, candidates
 
-    -- The client paints the starting and final rectangles in LAYOUT_AIDS,
-    -- outside GAME_AREA. These can outlive the click on the header itself.
-    local function layoutGuide(packed)
-        local guide = Host.component(packed)
-        if guide and guide.visibleGlobal and guide.width > 0 and guide.height > 0 then return guide end
-    end
-
     local function guides(area)
-        local origin = layoutGuide(id.Component.TOPLEVEL_V2__LAYOUT_GUIDE_2)
-        if not origin then return nil, layoutGuide(id.Component.TOPLEVEL_V2__LAYOUT_GUIDE) ~= nil end
+        local origin, guided = Host.layoutGuides()
+        if not origin then return nil, guided end
         local at, base = origin.xyGlobal, area.xyGlobal
         return { x = at.x - base.x, y = at.y - base.y, width = origin.width, height = origin.height }, true
     end

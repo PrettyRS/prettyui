@@ -20,7 +20,7 @@ function View.new(Host, actions)
     local function restoreFlag(group, saved)
         if not saved.changed then return end
         if Host.live(group) and Host.identity(saved.component) == saved.key then
-            Components.setHidden(saved.component, saved.hidden)
+            Components.setHidden(saved.component, false)
         end
         saved.changed = false
     end
@@ -28,8 +28,10 @@ function View.new(Host, actions)
     local function conceal(_group, host)
         local changed = false
         for _, saved in ipairs(host.flags) do
-            saved.changed = true -- setter may apply before throwing
             if not saved.component.hidden then
+                -- A newly nested page may first be captured before the client
+                -- shows its content. Restore what we actually hid on selection.
+                saved.changed = true -- setter may apply before throwing
                 Components.setHidden(saved.component, true)
                 changed = true
             end
@@ -463,29 +465,37 @@ function View.new(Host, actions)
         for _, saved in ipairs(host.nativeLayout) do
             local index = saved.nativeSlot
             if index and index ~= host.previewSource then
-                assert(TabLayout.move(saved, slots.native[index]) ~= false, "native preview peer position overwritten")
+                local moved = TabLayout.tryMove(saved, slots.native[index])
+                if moved == nil then return false end
+                assert(moved, "native preview peer position overwritten")
             end
         end
+        return true
+    end
+
+    local function alignNativeSlot(host, bg, offset)
+        -- Direct children carry native backgrounds, icons, badges and
+        -- input; descendants follow their native parent automatically.
+        local left, width = bg.layout.x, bg.layout.width
+        for _, saved in ipairs(host.nativeLayout) do
+            local center = saved.x + saved.width / 2
+            if saved.width <= width and center >= left and center < left + width then
+                local moved = TabLayout.tryMove(saved, offset)
+                if moved == nil then return false end
+                assert(moved, "native tab position overwritten")
+            end
+        end
+        return true
     end
 
     local function alignNativeTabs(group, host, animate)
-        if not host.grouped then return end
+        if not host.grouped then return true end
         for index, bg in ipairs(host.backgrounds) do
             local offset = nativeOffset(group, host, index) + previewOffset(group, index)
             if animate then offset = host.nativeSlides[bg.key] or offset end
-            for _, saved in ipairs(host.nativeLayout) do
-                -- Direct children carry native backgrounds, icons, badges and
-                -- input; descendants follow their native parent automatically.
-                local center = saved.x + saved.width / 2
-                if
-                    saved.width <= bg.component.width
-                    and center >= bg.layout.x
-                    and center < bg.layout.x + bg.component.width
-                then
-                    assert(TabLayout.move(saved, offset) ~= false, "native tab position overwritten")
-                end
-            end
+            if not alignNativeSlot(host, bg, offset) then return false end
         end
+        return true
     end
 
     local function selectedNative(host)
@@ -642,15 +652,17 @@ function View.new(Host, actions)
             if host.divider.width ~= band.width then host.divider:SetSize(band.width, SEAM) end
         end
         if preview then
-            alignIncomingTabs(host, preview)
+            if not alignIncomingTabs(host, preview) then return false end
         else
-            alignNativeTabs(group, host, (group.tabDrag ~= nil or group.dockPreview ~= nil) and show)
+            local animate = (group.tabDrag ~= nil or group.dockPreview ~= nil) and show
+            if not alignNativeTabs(group, host, animate) then return false end
         end
         for index, panel in ipairs(group.members) do
             alignMemberTab(group, host, band, scroll, show, hostIndex, index, panel, preview)
         end
         alignDivider(group, host, hostIndex, show)
         alignSeam(group, host, scroll, show)
+        return true
     end
 
     local function alignPanelBounds(panel, x, y, width, height)
@@ -754,10 +766,15 @@ function View.new(Host, actions)
         if not current then error("native group has no unique visible frame") end
         local slots = incomingSlots(group, group.hosts[current])
         local scroll = scrollPosition(group, current, slots)
-        for i, host in ipairs(group.hosts) do
-            alignHost(group, host, i, current, scroll, slots)
-        end
+        -- Keep the visible copy as the reference for a partial native repaint.
         group.current = current
+        for i, host in ipairs(group.hosts) do
+            if not alignHost(group, host, i, current, scroll, slots) then
+                -- Reconcile the repainted row on the next pass. Keep every
+                -- member bound while its client-owned positions are in flux.
+                return suspend(group)
+            end
+        end
         -- Attachment aligns once before selecting the incoming page. That temporary
         -- selection is not a content deactivation; commit the lifecycle afterward.
         if not group.attaching and not actions.isRestoringBatch() then
@@ -799,7 +816,6 @@ function View.new(Host, actions)
         restoreFlag = restoreFlag,
         conceal = conceal,
         restoreArtwork = restoreArtwork,
-        hideSeams = hideSeams,
         nativePage = nativePage,
         borrow = borrow,
         ownSprite = ownSprite,

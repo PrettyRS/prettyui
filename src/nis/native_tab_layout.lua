@@ -161,15 +161,17 @@ function NativeTabLayout.track(tabs, records, allowReset)
     handles[tabs] = saved
 end
 
-function NativeTabLayout.move(record, offset)
+-- A viewport resize can repaint a native child after capture. Return nil
+-- without writing through that stale position. False still means the client
+-- has taken ownership of an otherwise current layout.
+function NativeTabLayout.tryMove(record, offset)
     assert(type(offset) == "number" and offset % 1 == 0, "native tab offset must be an integer")
     local owner = tracked[record._tabsKey]
     local entry = owner and owner.records[record.key]
     assert(entry and entry == record._entry, "native tab record is no longer tracked")
-    assert(
-        identity(record.component) == record.key and matches(record.component, entry.original, entry.offset),
-        "native tab position changed since capture"
-    )
+    if identity(record.component) ~= record.key or not matches(record.component, entry.original, entry.offset) then
+        return nil
+    end
     if entry.blocked then return false end
     -- The mixed slot may be based on the last coherent row. Track the physical
     -- displacement from the client's current anchors so restoration stays exact.
@@ -181,6 +183,12 @@ function NativeTabLayout.move(record, offset)
     local original = entry.original
     record.component:SetPos(original[1] + physical, original[2], original[3], original[4], original[5], original[6])
     return true
+end
+
+function NativeTabLayout.move(record, offset)
+    local moved = NativeTabLayout.tryMove(record, offset)
+    assert(moved ~= nil, "native tab position changed since capture")
+    return moved
 end
 
 -- A confirmed client-owned same-ID row rebuild has no safe old handle to

@@ -756,7 +756,7 @@ function NisDrag.install(NisPanel)
         traceTabRelease(traced, self, press, "tab-release-before", commit, x, y, "pending")
         -- A quick native tab pull may leave the small hit area before the
         -- first hold event. Still check the release against the press point.
-        if commit ~= false and (press.dragging or press.savedDock) and component then
+        if commit ~= false and component then
             self:_MoveNativeTabDrag(component, x, y, true)
             if self.dragState then
                 traceTabRelease(traced, self, press, "tab-release-after", commit, x, y, "handoff")

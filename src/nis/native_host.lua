@@ -69,6 +69,18 @@ function Host.new(byFrame)
         return packed and ui.Interfaces:GetComponent(packed) or nil
     end
 
+    -- The client paints the starting and final rectangles in LAYOUT_AIDS,
+    -- outside GAME_AREA. These can outlive the click on the header itself.
+    local function layoutGuide(packed)
+        local guide = component(packed)
+        if guide and guide.visibleGlobal and guide.width > 0 and guide.height > 0 then return guide end
+    end
+
+    local function layoutGuides()
+        local origin = layoutGuide(id.Component.TOPLEVEL_V2__LAYOUT_GUIDE_2)
+        return origin, origin ~= nil or layoutGuide(id.Component.TOPLEVEL_V2__LAYOUT_GUIDE) ~= nil
+    end
+
     local function same(componentA, componentB)
         return Components.sameComponent(componentA, componentB)
     end
@@ -885,6 +897,7 @@ function Host.new(byFrame)
     return {
         identity = identity,
         component = component,
+        layoutGuides = layoutGuides,
         same = same,
         live = live,
         mapReady = mapReady,

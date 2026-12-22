@@ -779,3 +779,302 @@ Fixture.run("two single-native docks leave both plugins with the stationary wind
     a:Undock()
     Fixture.rect(a.root, old.x, old.y, old.width, old.height)
 end)
+
+local function staggeredSplit(f, first)
+    local scene = nativeScene(f)
+    local moving, staying, hidden = scene.notes, scene.ranged, scene.magic
+    hidden.frame:SetPos(500, 100)
+    for index, host in ipairs({ moving, staying, hidden }) do
+        host:rebuild({ 9001, 9002, 9003 }, index)
+    end
+    local panels = {}
+    for i = 1, 3 do
+        local panel = f:panel({ id = "mixed-" .. i, x = 20 + i * 120, y = 480 })
+        assert(panel:DockTo(moving.frame))
+        panels[i] = panel
+    end
+    nativeHook(moving.backgrounds[1], ui.Hook.ONCLICK)
+    nativeHook(moving.backgrounds[1], ui.Hook.ONRELEASE)
+    cycle(f)
+    moving.frame:SetPos(60, 200)
+    if first == "position" or first == "cancel" then f:emit("Draw") end
+    staying.frame.nativeShown = first ~= "hidden stack" and first ~= "hidden rebuild"
+    if first == "departing" or first == "hidden stack" then
+        moving:rebuild({ 9001 }, 1)
+    elseif first == "remaining" or first == "hidden rebuild" then
+        staying:rebuild({ 9002, 9003 }, 1)
+        hidden:rebuild({ 9002, 9003 }, 2)
+    end
+    for _ = 1, 12 do
+        cycle(f)
+    end
+    if first == "cancel" then
+        moving.frame:SetPos(500, 100)
+        staying.frame.nativeShown = false
+        cycle(f)
+        for i, panel in ipairs(panels) do
+            assert(panel:SelectTab() and not panel.root.hidden)
+            assert(#f:saved("mixed-" .. i).native.frames == 3)
+        end
+        return
+    end
+    if first == "remaining" then
+        local group = panels[1]._nisNative.group
+        assert(group.hosts[group.current].frame == staying.frame and not group.transient)
+    end
+    staying.frame.nativeShown = true
+    moving:rebuild({ 9001 }, 1)
+    staying:rebuild({ 9002, 9003 }, 1)
+    hidden:rebuild({ 9002, 9003 }, 2)
+    cycle(f)
+    local group = assert(panels[1]._nisNative).group
+    assert(group.hosts[group.current].frame == staying.frame, "plugins followed the departing window")
+    moving.tabs.visible = false
+    cycle(f)
+    for i, panel in ipairs(panels) do
+        assert(panel._nisNative and panel._nisNative.group == group)
+        local hit = panel._nisNative.tabs[group.current].hit
+        assert(hit.enabled and not hit.hidden and hit.x >= staying.frame.x)
+        f.fire(hit, ui.Hook.ONCLICK, 2, 2)
+        f.fire(hit, ui.Hook.ONRELEASE)
+        cycle(f)
+        assert(group.active == panel and not panel.root.hidden)
+        f.expect(panel.root.x, staying.frame.x + staying.body.x, "plugin stayed at original stack")
+        local saved = f:saved("mixed-" .. i).native
+        assert(#saved.frames == 2 and saved.frames[1] ~= "TOPLEVEL_V2__NOTES_WINDOW")
+        assert(saved.frames[2] ~= "TOPLEVEL_V2__NOTES_WINDOW")
+    end
+end
+
+Fixture.run("a cancelled late split restores all three plugins", function(f) staggeredSplit(f, "cancel") end)
+
+for _, first in ipairs({ "position", "departing", "remaining", "hidden stack", "hidden rebuild" }) do
+    Fixture.run(
+        "three plugins stay when the client publishes " .. first .. " first",
+        function(f)
+            staggeredSplit(f, first)
+        end
+    )
+end
+
+local function nestedPage(f, lateContent)
+    local scene = nativeScene(f)
+    local notes, resident, peer = scene.notes, scene.ranged, scene.magic
+    notes.frame.nativeShown, resident.frame.nativeShown = false, true
+    notes.tabs.visible = false
+    peer.frame:SetPos(500, 100)
+    resident:rebuild({ 9001, 9002 }, 1)
+    peer:rebuild({ 9001, 9002 }, 2)
+    local a = f:panel({ id = "qa-a", x = 20, y = 480 })
+    local b = f:panel({ id = "qa-b", x = 360, y = 480 })
+    assert(a:DockTo(resident.frame) and b:DockTo(resident.frame))
+    if lateContent then notes.body.hidden = true end
+    notes.scroll.hidden = true
+    notes.tabs.visible = true
+    notes.frame.nativeShown, resident.frame.nativeShown = true, false
+    for i, host in ipairs({ resident, peer, notes }) do
+        host:rebuild({ 9001, 9002, 9003 }, i)
+    end
+    cycle(f)
+    if lateContent then notes.body.hidden = false end
+    assert(a:SelectTab() and not a.root.hidden and not scene.wrapper.visibleGlobal)
+    nativeHook(notes.backgrounds[3], ui.Hook.ONCLICK)
+    return scene, a, b
+end
+
+Fixture.run("selecting a newly nested page restores native content during a strip rebuild", function(f)
+    local scene, a, b = nestedPage(f)
+    scene.notes:rebuild({})
+    cycle(f)
+    assert(a.root.hidden and b.root.hidden and scene.wrapper.visibleGlobal, "neither page was visible")
+    scene.notes:rebuild({ 9001, 9002, 9003 }, 3)
+    cycle(f)
+    assert(scene.wrapper.visibleGlobal and not a._nisNative.group.active)
+    assert(b:SelectTab() and not b.root.hidden)
+end)
+
+Fixture.run("native click recovers its plugin tabs while a hidden frame still has an old strip", function(f)
+    local scene, a, b = nestedPage(f)
+    -- A second copy can briefly appear at its old position while selection changes.
+    scene.ranged.frame:SetPos(100, 100)
+    scene.ranged.frame.nativeShown = true
+    cycle(f)
+    scene.ranged.frame.nativeShown = false
+    scene.magic:rebuild({ 9001, 9002 }, 2)
+    cycle(f)
+    assert(scene.wrapper.visibleGlobal and a.root.hidden and b.root.hidden, "native page stayed blank")
+    for _, panel in ipairs({ a, b }) do
+        local binding = panel._nisNative
+        local hit = binding.tabs[binding.group.current].hit
+        assert(hit.enabled and not hit.hidden, "missing plugin tab")
+        f.expect(f.hitAt(scene.area, hit.x + 2, hit.y + 2), hit, "plugin input is available without a second click")
+    end
+end)
+
+Fixture.run("a newly nested page can finish loading behind a plugin before the first native click", function(f)
+    local scene, a, b = nestedPage(f, true)
+    cycle(f)
+    assert(a.root.hidden and b.root.hidden and scene.wrapper.visibleGlobal, "restored a stale hidden flag")
+    assert(scene.notes.scroll.hidden, "a client-hidden control must remain hidden")
+end)
+
+local function selectStandaloneNative(f, group)
+    local hit = group.hosts[group.current].nativeTab.hit
+    f.fire(hit, ui.Hook.ONCLICK, 10, 10)
+    f.fire(hit, ui.Hook.ONRELEASE)
+    cycle(f)
+    assert(not group.active and group.nativeRoots[1].component.visibleGlobal)
+end
+
+local function dragHeader(f, scene, mode, cursor, combinedRow)
+    local source = scene.notes
+    local guide = scene.node(1477, 776, nil, source.frame.xyGlobal.x, source.frame.xyGlobal.y, 379, 357)
+    id.Component.TOPLEVEL_V2__LAYOUT_GUIDE_2 = (1477 << 16) | 776
+    if mode ~= "fast" then
+        source.frame.isClicked = mode ~= "preview" and mode ~= "draw"
+        cycle(f)
+    end
+    source.frame:SetPos(500, 100)
+    cursor.x = source.frame.xyGlobal.x + 70
+    if mode == "draw" or mode == "fast" then f:emit("Draw") end
+    if mode == "fast" then return guide end
+    if mode == "reflow" then
+        scene.wrapper:SetPos(0, 0)
+        scene.wrapper:SetSize(0, 0, 1, 1)
+    elseif mode == "strip" or mode == "cancel" or mode == "draw" then
+        source.tabs.visible = true
+        source:rebuild({})
+    elseif mode == "preview" then
+        combinedRow()
+    end
+    for _ = 1, 8 do
+        cycle(f)
+    end
+    return guide
+end
+
+local function headerMerge(f, mode, nativeFocused)
+    local scene = nativeScene(f)
+    local source, target, sibling = scene.notes, scene.ranged, scene.magic
+    scene.area:SetSize(1600, 900)
+    target.frame.nativeShown = true
+    sibling.frame:SetPos(500, 100)
+    target:rebuild({ 9001, 9002 }, 1)
+    sibling:rebuild({ 9001, 9002 }, 2)
+    source.frame:SetPos(20, 100)
+    source.tabs.visible = false
+    source:rebuild({ 9003 }, 1)
+    local a = f:panel({ id = "a", x = 20, y = 500 })
+    local b = f:panel({ id = "b", x = 500, y = 500 })
+    local c = f:panel({ id = "c", x = 950, y = 500 })
+    assert(a:DockTo(source.frame) and b:DockTo(source.frame) and c:DockTo(target.frame))
+    local group, resident = a._nisNative.group, c._nisNative.group
+    if nativeFocused then selectStandaloneNative(f, group) end
+    local cursor = { x = source.frame.xyGlobal.x + 70, y = source.frame.xyGlobal.y + 8 }
+    Mouse.GetPosition = function() return cursor end
+    cycle(f)
+    local function combinedRow()
+        source.tabs.visible = true
+        source.frame.nativeShown, target.frame.nativeShown = nativeFocused == true, not nativeFocused
+        for i, host in ipairs({ target, sibling, source }) do
+            host:rebuild({ 9001, 9002, 9003 }, i)
+        end
+    end
+    local guide = dragHeader(f, scene, mode, cursor, combinedRow)
+    assert(
+        a._nisNative and b._nisNative and a._nisNative.group == group and b._nisNative.group == group,
+        "moving the header separated the plugins"
+    )
+    source.frame.isClicked, guide.nativeShown = false, false
+    if nativeFocused and mode == "strip" then
+        source.tabs.visible = true
+        target.frame.nativeShown = false
+        source:rebuild({})
+        for _ = 1, 4 do
+            cycle(f)
+            assert(a._nisNative and b._nisNative, "released plugins while the visible native strip was rebuilding")
+        end
+    end
+    if mode == "cancel" then
+        source.tabs.visible = false
+        source:rebuild({ 9003 }, 1)
+        source.frame:SetPos(20, 100)
+        cycle(f)
+        assert(a._nisNative.group == group and b._nisNative.group == group and #group.members == 2)
+        assert(c._nisNative.group == resident and #resident.members == 1)
+        assert(b:SelectTab() and c:SelectTab())
+        return
+    elseif mode == "release" or mode == "fast" then
+        scene.wrapper:SetPos(0, 0)
+        scene.wrapper:SetSize(0, 0, 1, 1)
+        for _ = 1, 8 do
+            cycle(f)
+        end
+        assert(scene.wrapper.y == 28 and a._nisNative and b._nisNative, "release reflow lost the plugin tabs")
+    end
+    if mode ~= "preview" then combinedRow() end
+    if mode == "repaint" then
+        -- Changing the viewport extent can trigger another native layout
+        -- between capturing the row and positioning its children.
+        local setExtent = source.tabs.SetScrollSize
+        function source.tabs:SetScrollSize(...)
+            setExtent(self, ...)
+            source.backgrounds[3]:SetPos(74, 0)
+            self.SetScrollSize = setExtent
+        end
+    end
+    cycle(f)
+    assert(#resident.members == 3 and #resident.hosts == 3)
+    for _, panel in ipairs({ a, b, c }) do
+        assert(panel._nisNative.group == resident)
+        assert(#f:saved(panel._nisPersistenceID).native.frames == 3)
+    end
+    return scene, a, b, c, cursor
+end
+
+local function pullPlugin(f, panel, cursor, quick)
+    local binding = panel._nisNative
+    local hit = binding.tabs[binding.group.current].hit
+    cursor.x, cursor.y = hit.xyGlobal.x + 10, hit.xyGlobal.y + 10
+    f.fire(hit, ui.Hook.ONCLICK, 10, 10)
+    cursor.x, cursor.y = 1190, 350
+    if not quick then
+        f.fire(hit, ui.Hook.ONHOLD, 10, 10)
+        cycle(f)
+    end
+    f.fire(hit, ui.Hook.ONRELEASE)
+    cycle(f)
+    assert(not panel._nisNative and not panel._nisGroup and not panel.root.hidden, "tab did not detach alone")
+    assert(not f:saved(panel._nisPersistenceID).native)
+end
+
+Fixture.run("cancelling a header merge preserves both mixed stacks", function(f) headerMerge(f, "cancel") end)
+
+for _, mode in ipairs({ "strip", "draw", "repaint", "fast" }) do
+    Fixture.run("focused native header merge survives " .. mode, function(f)
+        local previousLog, warnings = log, {}
+        log = function(message) warnings[#warnings + 1] = message end
+        local scene, a, b, c, cursor = headerMerge(f, mode, true)
+        cycle(f)
+        log = previousLog
+        assert(#warnings == 0, warnings[1])
+        assert(a._nisNative.group == c._nisNative.group and a:SelectTab())
+        pullPlugin(f, b, cursor, false)
+        assert(a:SelectTab() and c:SelectTab() and scene.notes.frame.visibleGlobal)
+    end)
+end
+
+for index, mode in ipairs({ "reflow", "strip", "quick", "release", "preview" }) do
+    Fixture.run("header merges both plugin tabs and a tab leaves alone during " .. mode, function(f)
+        local scene, a, b, c, cursor = headerMerge(f, mode)
+        local stack = c._nisNative.group
+        local panels = { a, b, c }
+        local leaving = table.remove(panels, math.min(index, #panels))
+        pullPlugin(f, leaving, cursor, mode == "quick")
+        assert(#stack.members == 2)
+        for _, other in ipairs(panels) do
+            assert(other._nisNative.group == stack and other:SelectTab() and not other.root.hidden)
+        end
+        Fixture.rect(scene.ranged.frame, 500, 100, 379, 357)
+    end)
+end
