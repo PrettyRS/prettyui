@@ -29,6 +29,7 @@ local View = require("src/nis/native_view").new(Host, {
 local Sort = require("src/nis/native_sort").new(Host, View, warn)
 local Reconcile = require("src/nis/native_reconcile").new(Host, View, Sort, byFrame, {
     sync = function(panel) return Native.sync(panel) end,
+    waitForLock = function(group) return group.lockReflowUntil and Runtime.logicSequence <= group.lockReflowUntil end,
     warn = warn,
 })
 local Preview = require("src/nis/native_preview").new(Host, View, {
@@ -876,6 +877,9 @@ syncLock = function(group)
     local locked = NativeInterfaceSettings.isNativeEditingLocked()
     if group.locked == locked then return false end
     group.locked, group.lockTransition = locked, true
+    -- Let the client hide and rebuild a native strip across one Logic tick.
+    -- Multiple Draw callbacks during the reflow must not consume this grace.
+    group.lockReflowUntil = Runtime.logicSequence + 1
     if not WorldMap.isSuspended() then
         finishNativeSort(group, nil, true)
         local ok, problem = pcall(syncObservers, group)

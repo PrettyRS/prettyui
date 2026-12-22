@@ -187,6 +187,19 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
         end
     end
 
+    local function releaseMembers(group)
+        local members = { table.unpack(group.members) }
+        for _, panel in ipairs(members) do
+            actions.detach(panel)
+        end
+        if not group.dead then
+            actions.finishGroup(group)
+            for _, panel in ipairs(members) do
+                if panel._nisNative and panel._nisNative.group == group then panel._nisNative = nil end
+            end
+        end
+    end
+
     local function updateGroup(group)
         actions.syncLock(group)
         syncObservers(group)
@@ -199,7 +212,8 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
         end
         local settledSort = advanceSort(group)
         if settledSort == nil then return end
-        local changed = reconcile(group)
+        local changed, detach = reconcile(group)
+        if detach then return releaseMembers(group) end
         if changed == nil then
             suspend(group)
             return
@@ -212,16 +226,7 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
 
     local function recoverGroup(group, problem)
         warn(problem)
-        local members = { table.unpack(group.members) }
-        for _, panel in ipairs(members) do
-            actions.detach(panel)
-        end
-        if not group.dead then
-            actions.finishGroup(group)
-            for _, panel in ipairs(members) do
-                if panel._nisNative and panel._nisNative.group == group then panel._nisNative = nil end
-            end
-        end
+        releaseMembers(group)
     end
 
     local function groupHidden(group)
@@ -287,6 +292,12 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
         end
     end
 
+    local function checkDrawLayout(group)
+        if nativeRowChanged(group) then return true end
+        if not group.transient and not group.incomingPreview and not group.tabDrag then View.followFrame(group) end
+        return false
+    end
+
     local function drawGroup(group)
         local member = group.members[1]
         if group.dead or not member or group.mapPaused or member._nisTopLevelHidden then return end
@@ -308,7 +319,7 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
             group.paintPending = nil
             return
         end
-        local readOK, changed = pcall(nativeRowChanged, group)
+        local readOK, changed = pcall(checkDrawLayout, group)
         if not readOK then
             group.failure = changed
         elseif changed then

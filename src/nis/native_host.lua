@@ -470,6 +470,26 @@ function Host.new(byFrame)
         return content, scroll, tabs, backdrop
     end
 
+    -- Lightweight RuneMetrics keeps a live window and tab icon but paints no
+    -- frame. Its scroll layer covers the entire window, including the border.
+    local function lightweightMetrics(spec, frame, scroll)
+        if spec.name ~= "TOPLEVEL_V2__TELEMETRY_WINDOW" or not scroll then return false end
+        if scroll.x ~= 0 or scroll.y ~= 0 or scroll.width ~= frame.width or scroll.height ~= frame.height then
+            return false
+        end
+        local background = component(id.Component.TOPLEVEL_V2__TELEMETRY_WINDOW_BACKGROUND)
+        if not background or not same(background.parent, frame) then return false end
+        local transparent = false
+        background:IterateDynamicComponents(function(child)
+            if same(child.parent, background) and spriteID(child) == art.content then
+                transparent = child.alpha == 0
+                return true
+            end
+            return false
+        end)
+        return transparent
+    end
+
     local function capture(spec, area, allowHidden, reference, resident)
         local frame = component(spec.frame)
         if not frame or not same(frame.parent, area) or frame.hidden then return nil end
@@ -487,7 +507,7 @@ function Host.new(byFrame)
                 groupedStrip(tabs, content, backdrop, previous, reference, resident)
             if not backgrounds then return nil end
         else
-            if not frame.visibleGlobal then return nil end
+            if not frame.visibleGlobal or lightweightMetrics(spec, frame, scroll) then return nil end
             nativeIcon = standaloneIcon(spec, tabs, frameKey)
             if not nativeIcon then return nil end
             backgrounds, children, signature, used = {}, {}, "", WIDTH
@@ -875,6 +895,7 @@ function Host.new(byFrame)
         tabOrigin = tabOrigin,
         tabScroll = tabScroll,
         capture = capture,
+        lightweightMetrics = lightweightMetrics,
         familiarRootsFor = familiarRootsFor,
         nativeRootsFor = nativeRootsFor,
         discover = discover,

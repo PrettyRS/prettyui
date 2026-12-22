@@ -684,18 +684,20 @@ function View.new(Host, actions)
         if not group.grouped then
             y, height = y + HEIGHT, math.max(0, height - HEIGHT)
         end
-        local changed = panel.root.x ~= x
-            or panel.root.y ~= y
-            or panel.root.width ~= width
-            or panel.root.height ~= height
-        if changed or binding.visible == nil then alignPanelBounds(panel, x, y, width, height) end
+        local moved = panel.root.x ~= x or panel.root.y ~= y
+        local resized = panel.root.width ~= width or panel.root.height ~= height
+        if resized or binding.visible == nil then
+            alignPanelBounds(panel, x, y, width, height)
+        elseif moved then
+            panel.root:SetPos(x, y)
+        end
         local visible = group.active == panel and panel._nisHidden ~= true
         local visibilityChanged = binding.visible ~= visible
             or panel.root.hidden == visible
             or panel.root.enabled ~= visible
         if visibilityChanged then alignPanelVisibility(panel, visible) end
         if not group.attaching and not actions.isRestoringBatch() then panel:_SyncContent(visible) end
-        if changed or visibilityChanged then
+        if moved or resized or visibilityChanged then
             panel:_SyncChrome()
             panel:_SyncOverlays(not visible)
         end
@@ -711,6 +713,40 @@ function View.new(Host, actions)
                 if tab.shown and not tab.retained and tab.tooltipAttachment then
                     tab.tooltipAttachment:_RefreshIfVisible()
                 end
+            end
+        end
+    end
+
+    -- Window dragging can move the native frame between Logic and Draw. The
+    -- visuals inherit chrome's position, but inputs and pages are GAME_AREA
+    -- siblings. Move them together without laying out or remounting content.
+    local function followFrame(group)
+        local host = group.hosts[group.current]
+        local frame, chrome = host.frame, host.chrome
+        if frame.x == chrome.x and frame.y == chrome.y then return end
+        local x, y = Host.rectInParent(group.members[1], frame)
+        local dx, dy = x - chrome.x, y - chrome.y
+        if dx == 0 and dy == 0 then return end
+
+        local function move(component)
+            component:SetPos(component.x + dx, component.y + dy)
+        end
+        local function moveInput(tab)
+            if not tab or not tab.shown or tab.retained then return end
+            move(tab.hit)
+            if tab.tooltipAttachment then tab.tooltipAttachment:_RefreshIfVisible() end
+        end
+        chrome:SetPos(x, y)
+        moveInput(host.nativeTab)
+        if host.overflow.shown then
+            move(host.overflow.leftHit)
+            move(host.overflow.rightHit)
+        end
+        for _, panel in ipairs(group.members) do
+            moveInput(group.bindings[panel].tabs[group.current])
+            if panel.root and Lifetime.available(Lifetime.scope(panel.root)) then
+                move(panel.root)
+                if not panel.root.hidden then panel:_SyncOverlays(false) end
             end
         end
     end
@@ -784,6 +820,7 @@ function View.new(Host, actions)
         startSlides = startSlides,
         slide = slide,
         scrollPosition = scrollPosition,
+        followFrame = followFrame,
         align = align,
         raiseGroup = raiseGroup,
     }

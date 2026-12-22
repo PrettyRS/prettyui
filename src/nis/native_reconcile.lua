@@ -695,10 +695,15 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
 
     local function selectAnchor(group, found, preferred)
         local split = group.split
-        if not split then return ordinaryAnchor(group, found, preferred), nil end
+        if not split then
+            local staying, released = Split.afterRelease(group, found, preferred)
+            if not staying then return ordinaryAnchor(group, found, preferred), nil end
+            Split.settle(group, staying, true, released)
+            return staying, released
+        end
         local anchor, removed = Split.anchor(group, found)
         if anchor then
-            Split.settle(group, anchor, removed)
+            Split.settle(group, anchor, removed, split)
             if not removed then split = nil end
         end
         return anchor, split
@@ -711,6 +716,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
             if frame and same(frame.parent, group.area) then
                 local tabs = component(host.spec.TABS)
                 if split or not frame.visibleGlobal or group.grouped and tabs and tabs.visible then return true end
+                if group.lockTransition and actions.waitForLock(group) then return true end
             end
         end
         error("native host closed or changed to an unsupported arrangement")
@@ -757,6 +763,10 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         end
         local anchor, split = selectAnchor(group, found, preferred)
         if not anchor then
+            -- A mode switch retires a standalone Metrics dock normally.
+            if not group.grouped and Host.lightweightMetrics(preferred.spec, preferred.frame, preferred.scroll) then
+                return nil, true
+            end
             if waitingForAnchor(group, split) then return nil end
         end
         anchor = updatePreview(group, preferred, anchor, found)

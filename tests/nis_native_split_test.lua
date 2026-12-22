@@ -189,6 +189,37 @@ Fixture.run("native tear-out leaves the mixed row in the original nest without a
     f.expect(#f:saved("nested").native.frames, 2, "only remaining native frames are persisted")
 end)
 
+Fixture.run("a native split published after release keeps the plugin in the original row", function(f)
+    local scene = nativeScene(f)
+    local moving, staying, hidden = scene.notes, scene.ranged, scene.magic
+    hidden.frame:SetPos(staying.frame.x, staying.frame.y)
+    for index, host in ipairs({ moving, staying, hidden }) do
+        host:rebuild({ 9001, 9002, 9003 }, index)
+    end
+    local panel = f:panel({ id = "late-split", x = 300, y = 480 })
+    f:begin(panel)
+    f:move(panel, 610, 128)
+    f:release(panel)
+    nativeHook(moving.backgrounds[1], ui.Hook.ONCLICK)
+    nativeHook(moving.backgrounds[1], ui.Hook.ONRELEASE)
+    cycle(f)
+
+    -- The dragged frame still paints a tab before the client hides its strip.
+    moving.frame:SetPos(180, 90)
+    moving:rebuild({ 9001 }, 1)
+    staying.frame.nativeShown = true
+    staying:rebuild({ 9002, 9003 }, 1)
+    hidden:rebuild({ 9002, 9003 }, 2)
+    cycle(f)
+    assertMixedRow(f, scene, panel, staying)
+    moving.tabs.visible = false
+    cycle(f)
+    assertMixedRow(f, scene, panel, staying)
+    f.expect(#f:saved("late-split").native.frames, 2, "only the remaining native frames are saved")
+    assert(panel:SelectTab())
+    f.expect(panel.root.x, staying.frame.x + staying.body.x, "own content opens in the source nest")
+end)
+
 local function splitToStandalone(f)
     local scene = nativeScene(f)
     local panel = f:panel()

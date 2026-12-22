@@ -58,6 +58,36 @@ local function residualRow(host, press)
     return true
 end
 
+-- A release can be processed before the client publishes the split. Require
+-- both bound frames and an exact partition of the old row before following
+-- the stationary frame instead of the formerly selected (dragged) one.
+function Split.afterRelease(group, found, previous)
+    if not previous.grouped or #previous.backgrounds < 2 or group.incomingPreview then return end
+    local staying, moving, count = nil, nil, 0
+    for _, host in ipairs(found) do
+        if group.frames[host.key] and host.frame.visibleGlobal then
+            count = count + 1
+            if count > 2 then return end
+            if host.frame.x == previous.chrome.x and host.frame.y == previous.chrome.y then
+                staying = host
+            else
+                moving = host
+            end
+        end
+    end
+    if not staying or not moving or moving.grouped and #moving.backgrounds ~= 1 then return end
+    local icon = moving.grouped and moving.backgrounds[1].icon or moving.nativeIcon
+    local split = { backgrounds = previous.backgrounds, away = { [moving.key] = true } }
+    for index, bg in ipairs(previous.backgrounds) do
+        if bg.icon == icon then
+            if split.index then return end
+            split.index = index
+        end
+    end
+    if not split.index or not residualRow(staying, split) then return end
+    return staying, split
+end
+
 -- If the client cancels the tear-out before the reduced row is published,
 -- resume the original nest only after all its frame copies agree again.
 local function rejoined(group, found, press)
@@ -87,8 +117,7 @@ function Split.anchor(group, found)
     return rejoined(group, found, press), false
 end
 
-function Split.settle(group, anchor, removed)
-    local press = group.split
+function Split.settle(group, anchor, removed, press)
     for _, panel in ipairs(group.members) do
         local binding = group.bindings[panel]
         local before = binding.beforeNative
