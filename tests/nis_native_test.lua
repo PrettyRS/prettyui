@@ -209,6 +209,8 @@ run("native window motion between Logic ticks carries the tab, input and page on
 end)
 
 run("same-ID native input replacement rebinds on first Logic and repaint on Draw", function(f)
+    local previousLog, warnings = log, {}
+    log = function(message) warnings[#warnings + 1] = message end
     local scene = nativeScene(f)
     local panel = f:panel()
     assert(panel:DockTo(scene.notes.frame))
@@ -242,6 +244,23 @@ run("same-ID native input replacement rebinds on first Logic and repaint on Draw
     nativeClick(f, replacement)
     panel:SelectTab()
     assert(panel._nisNative == binding and not panel.root.hidden)
+    log = previousLog
+    assert(#warnings == 0, warnings[1])
+end)
+
+run("a native drag hook cleared before locking does not break the dock", function(f)
+    local scene = nativeScene(f)
+    local panel = f:panel()
+    assert(panel:DockTo(scene.notes.frame))
+    local binding = panel._nisNative
+    local background = scene.notes.backgrounds[1]
+    background.subscriptions[ui.Hook.ONDRAG] = nil
+    f:lock(true)
+    f:emit("Logic")
+    assert(panel._nisNative == binding and not binding.group.failure, binding.group.failure)
+    f:lock(false)
+    assert(background.subscriptions[ui.Hook.ONDRAG][binding.group.hookID])
+    nativeClick(f, background)
 end)
 
 run("native preview cancels cleanly; docking retains content and undocking restores bounds", function(f)
@@ -470,6 +489,25 @@ run("native rebuilds and lock changes retain membership, selection and tab paint
         Plugin.resources.image,
         "custom icon survives replacement native children"
     )
+end)
+
+run("a native strip can disappear between two row rebuilds without a lock change", function(f)
+    local scene = nativeScene(f)
+    scene.ranged.tabs.visible = false
+    local panel = f:panel()
+    assert(panel:DockTo(scene.notes.frame))
+    local binding = panel._nisNative
+    for _ = 1, 3 do
+        scene.notes.tabs.visible = false
+        for _ = 1, 6 do
+            f:emit("Draw")
+        end
+        f:emit("Logic")
+        assert(panel._nisNative == binding and not binding.group.failure)
+        scene.notes.tabs.visible = true
+        f:emit("Logic")
+        assert(panel._nisNative == binding and not panel.root.hidden)
+    end
 end)
 
 run("a lock repaint can briefly hide the only available native strip", function(f)

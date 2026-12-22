@@ -672,7 +672,14 @@ function NativeSort.new(Host, View, warn)
     local function unsubscribeHook(group, hook, kind)
         if not hook.subscribed[kind] then return end
         hook.subscribed[kind] = nil
-        Components.unsubscribe(hook.component, kind, group.hookID)
+        -- Rebuilding a native row can reuse a component ID with an empty hook
+        -- table. Lifetime has already disabled our old callback in either case.
+        local ok, problem = pcall(Components.unsubscribe, hook.component, kind, group.hookID)
+        if ok then return end
+        local message = tostring(problem)
+        if message:match("Component doesn't have any active hooks$") then return end
+        if message:match("Component doesn't have any active hook of type [%w_]+$") then return end
+        error(problem, 0)
     end
 
     local function restoreDragRendering(hook)

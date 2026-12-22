@@ -555,6 +555,7 @@ function NisPanel:_NotifyBoundsChange(preserveNative)
         or not loaded(self)
         or self._updatingBounds
         or self.dragState
+        or self._nisTabPress and self._nisTabPress.savedDock
         or (self.resize and self.resize.dragState)
         or self._lastBounds == nil
     then
@@ -735,6 +736,7 @@ function NisPanel:Destroy()
         end
     end
     WorldMap.unwatch(self)
+    NisNative.unwatchDrops(self)
     NisNative.detach(self)
     NisPersistence.unregister(self)
     self._destroyed = true
@@ -1167,6 +1169,7 @@ local function buildPanel(parent, options, policy)
         error(problem, 0)
     end
     if options.toggleButton then self:SetToggleButton(options.toggleButton) end
+    NisNative.watchDrops(self)
     return self
 end
 

@@ -186,48 +186,46 @@ function View.new(Host, actions)
         Components.setHidden(tab.hit, true)
         tab.hit.enabled = false
         Cursor.apply(tab.hit, nil, false)
-        if native then
-            Components.subscribe(tab.hit, ui.Hook.ONCLICK, "prettyui_control", function()
-                local ok, problem = pcall(function()
+        Components.subscribe(tab.hit, ui.Hook.ONCLICK, "prettyui_control", function(component, x, y)
+            local actor = tab.member
+            local ok, problem = pcall(function()
+                if not native or #group.members == 1 then actor:_BeginNativeTabDrag(component, x, y, tab) end
+                if native then
                     nativePage(group)
-                    actions.sync(panel)
-                end)
-                if not ok then group.failure = problem end
-                return false
-            end)
-        else
-            Components.subscribe(tab.hit, ui.Hook.ONCLICK, "prettyui_control", function(component, x, y)
-                local actor = tab.dragOwner or panel
-                local ok, problem = pcall(function()
-                    actor:_BeginNativeTabDrag(component, x, y, tab)
-                    actions.select(panel)
-                end)
-                if not ok then group.failure = problem end
-                return false
-            end)
-            local function move(component, x, y)
-                local actor = tab.dragOwner or panel
-                local ok, problem = pcall(function() actor:_MoveNativeTabDrag(component, x, y) end)
-                if not ok then group.failure = problem end
-                return false
-            end
-            Components.subscribe(tab.hit, ui.Hook.ONHOLD, "prettyui_control", move)
-            Components.subscribe(tab.hit, ui.Hook.ONDRAG, "prettyui_control", move)
-            local function stop(component, x, y)
-                local actor = tab.dragOwner or panel
-                local ok, problem = pcall(function() actor:_StopNativeTabDrag(component, x, y) end)
-                if not ok then group.failure = problem end
-                return false
-            end
-            Components.subscribe(tab.hit, ui.Hook.ONRELEASE, "prettyui_control", stop)
-            Components.subscribe(
-                tab.hit,
-                ui.Hook.ONDRAGCOMPLETE,
-                "prettyui_control",
-                function(component, _, x, y)
-                    return stop(component, x, y)
+                    actions.sync(actor)
+                else
+                    actions.select(actor)
                 end
-            )
+            end)
+            if not ok then group.failure = problem end
+            return false
+        end)
+        local function move(component, x, y)
+            local actor = tab.dragOwner
+            if not actor then return false end
+            local ok, problem = pcall(actor._MoveNativeTabDrag, actor, component, x, y)
+            if not ok then group.failure = problem end
+            return false
+        end
+        Components.subscribe(tab.hit, ui.Hook.ONHOLD, "prettyui_control", move)
+        Components.subscribe(tab.hit, ui.Hook.ONDRAG, "prettyui_control", move)
+        local function stop(component, x, y)
+            local actor = tab.dragOwner
+            if not actor then return false end
+            local ok, problem = pcall(actor._StopNativeTabDrag, actor, component, x, y)
+            if not ok then group.failure = problem end
+            return false
+        end
+        Components.subscribe(tab.hit, ui.Hook.ONRELEASE, "prettyui_control", stop)
+        Components.subscribe(
+            tab.hit,
+            ui.Hook.ONDRAGCOMPLETE,
+            "prettyui_control",
+            function(component, _, x, y)
+                return stop(component, x, y)
+            end
+        )
+        if not native then
             Tooltip.bind(tab, tab.hit, panel.parent, {
                 text = panel.tabText or "Panel",
                 _nisTab = true,

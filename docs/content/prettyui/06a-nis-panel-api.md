@@ -168,6 +168,12 @@ Classic uses floating panels and PrettyUI-only groups. Switching to Classic
 temporarily detaches native-docked panels; returning to Modern restores their
 compatible saved native membership. Only the selected page builds content.
 
+In Modern, you can also drag a compatible native window by its header onto
+the header or tab strip of a standalone `NisPanel` or a PrettyUI group.
+Release there when the outline appears. The existing plugin tabs come first and
+the incoming native page opens. The group keeps the native window's size
+and starts at the target's position, adjusted to fit the game area.
+
 If when enabled a standalone panel is covering more than half of another `NisPanel`, it will dock to it.
 
 Saved Modern native membership restores when its compatible host becomes available;

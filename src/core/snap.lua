@@ -74,7 +74,7 @@ local function isSnapTarget(other, movingWindow, visibleOnly)
         and (visibleOnly ~= true or other.root.visibleGlobal ~= false)
 end
 
-function Snap.collect(movingWindow, rects, visibleOnly, excludedNativeID, nativeCache)
+function Snap.collect(movingWindow, rects, visibleOnly, excludedNativeID, nativeCache, movingNativeID)
     rects = rects or {}
     local count = 0
     local parentOrigin = movingWindow.parent.xyGlobal
@@ -107,6 +107,7 @@ function Snap.collect(movingWindow, rects, visibleOnly, excludedNativeID, native
         if
             child
             and child.visibleGlobal
+            and (not movingNativeID or (child.interfaceID << 16 | child.staticID) ~= movingNativeID)
             and (excludedNativeID == nil or child.interfaceID ~= excludedInterface or child.staticID ~= excludedStatic)
         then
             local origin = child.xyGlobal

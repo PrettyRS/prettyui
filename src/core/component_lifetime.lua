@@ -205,8 +205,9 @@ function Lifetime.unsubscribe(component, hook, key)
     subscriptions[key] = nil
     if next(subscriptions) == nil then scope.hooks[hook] = nil end
     local current = Lifetime.available(scope)
-    if current then current:Unsubscribe(hook, key) end
+    -- Release our bookkeeping even when the client has already retired the hook.
     prune(scope)
+    if current then current:Unsubscribe(hook, key) end
 end
 
 function Lifetime.addOwner(component, record)

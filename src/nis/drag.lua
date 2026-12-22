@@ -6,6 +6,7 @@ local Cursor = require("src/core/cursor")
 local NisGroup = require("src/nis/group")
 local Persistence = require("src/nis/persistence")
 local Native = require("src/nis/native")
+local FrameDrag = require("src/nis/native_frame_drag")
 local Tooltip = require("src/tooltip")
 local NativeInterfaceSettings = require("src/core/native_interface_settings")
 local Components = require("src/core/components")
@@ -420,6 +421,21 @@ local function settleDrop(panel, drag, loaded, target, nisTarget)
     return outcome
 end
 
+local function beginTabCapture(panel, press, px, py)
+    if math.max(math.abs(px - press.pressX), math.abs(py - press.pressY)) < 4 then return false end
+    if press.savedDock and Native.contains(panel, px, py) then return false end
+    press.dragging = true
+    if press.tab then
+        press.tab.retained = true
+        if press.tab.tooltipAttachment then press.tab.tooltipAttachment:Hide() end
+    end
+    panel.dragFeedback = DragFeedback.new(panel.parent, panel.root, press.source)
+    InterfaceMouse.BeginCapture(press.component)
+    press.component:SetPos(0, 0)
+    press.component:SetSize(0, 0, 1, 1)
+    return true
+end
+
 function NisDrag.install(NisPanel)
     function NisPanel:_CheckDragEnvironment()
         local drag = self.dragState or self._nisTabPress
@@ -626,6 +642,7 @@ function NisDrag.install(NisPanel)
         local origin = self.parent.xyGlobal
         self._nisTabPress = {
             native = true,
+            savedDock = tab and tab.native and Native.remember(self),
             component = component,
             tab = tab,
             snapshot = snapshot,
@@ -642,32 +659,27 @@ function NisDrag.install(NisPanel)
         if tab then tab.dragOwner = self end
         subscribe(self, function()
             if self:_CheckDragEnvironment() then return end
+            if tab and not tab.hit then return self:_CancelDrag() end
             if self._nisTabPress and self._nisTabPress.dragging then self:_MoveNativeTabDrag() end
         end)
         return false
     end
 
-    function NisPanel:_MoveNativeTabDrag(component, x, y)
+    function NisPanel:_MoveNativeTabDrag(component, x, y, final)
         local press = self._nisTabPress
         if not press then
             if self.dragState then return self:_MoveDrag(component, x, y) end
             return false
         end
         if not press.native or self:_CheckDragEnvironment() then return false end
-        if locked(self) or not self._nisNative then return self:_StopNativeTabDrag(nil, nil, nil, false) end
+        if not self._nisNative and not press.framePosition then return self:_StopNativeTabDrag(nil, nil, nil, false) end
         local px, py = tabPointer(self, component, x, y)
         if not px then return false end
-        if not press.dragging then
-            if math.max(math.abs(px - press.pressX), math.abs(py - press.pressY)) < 4 then return false end
-            press.dragging = true
-            if press.tab then
-                press.tab.retained = true
-                if press.tab.tooltipAttachment then press.tab.tooltipAttachment:Hide() end
-            end
-            self.dragFeedback = DragFeedback.new(self.parent, self.root, press.source)
-            InterfaceMouse.BeginCapture(press.component)
-            press.component:SetPos(0, 0)
-            press.component:SetSize(0, 0, 1, 1)
+        if not press.dragging and not beginTabCapture(self, press, px, py) then return false end
+        if press.savedDock then
+            local ok, moved = pcall(FrameDrag.move, self, press, px, py, final)
+            if not ok or not moved then return self:_StopNativeTabDrag(nil, nil, nil, false) end
+            return false
         end
         if Native.contains(self, px, py) then
             Native.reorder(self, px, press.gripX)
@@ -742,8 +754,10 @@ function NisDrag.install(NisPanel)
         if not press.native then return false end
         local traced = Trace.enabled(self)
         traceTabRelease(traced, self, press, "tab-release-before", commit, x, y, "pending")
-        if commit ~= false and press.dragging and component then
-            self:_MoveNativeTabDrag(component, x, y)
+        -- A quick native tab pull may leave the small hit area before the
+        -- first hold event. Still check the release against the press point.
+        if commit ~= false and (press.dragging or press.savedDock) and component then
+            self:_MoveNativeTabDrag(component, x, y, true)
             if self.dragState then
                 traceTabRelease(traced, self, press, "tab-release-after", commit, x, y, "handoff")
                 return self:_StopDrag(true, component, x, y)
@@ -759,6 +773,10 @@ function NisDrag.install(NisPanel)
         if self.dragFeedback then
             self.dragFeedback:Destroy()
             self.dragFeedback = nil
+        end
+        if press.framePosition and not self._nisNative then
+            FrameDrag.finish(self, press, commit ~= false)
+            return false
         end
         if self._nisNative then
             if nativeAvailable(self.root) then

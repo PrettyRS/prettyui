@@ -58,6 +58,16 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
     local subscribeHost = Sort.subscribeHost
     local releaseObservers = Sort.releaseObservers
 
+    local function observeStrip(group, host)
+        -- A standalone frame routes input through PrettyUI's replacement tab.
+        -- The client can clear the hidden native strip at any time.
+        if not host.grouped then return end
+        subscribeHost(group, host.tabs)
+        for _, child in ipairs(host.children) do
+            subscribeHost(group, child)
+        end
+    end
+
     local function createHost(group, host, chrome)
         host.flags = {}
         host.nativeSlides = {}
@@ -96,10 +106,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         end
         remember(host.scroll)
         remember(edit)
-        subscribeHost(group, host.tabs)
-        for _, child in ipairs(host.children) do
-            subscribeHost(group, child)
-        end
+        observeStrip(group, host)
         if group.grouped then
             host.seam = Components.new(ui.Sprite, host.overflow.viewport, { _categoryPolicy = "auto" })
             host.seam.spriteID = art.tabBarTile
@@ -283,10 +290,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
                 end
             end
         end
-        subscribeHost(group, host.tabs)
-        for _, child in ipairs(host.children) do
-            subscribeHost(group, child)
-        end
+        observeStrip(group, host)
     end
 
     local function sameLayout(target, saved)
@@ -715,11 +719,17 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
             local frame = component(host.spec.frame)
             if frame and same(frame.parent, group.area) then
                 local tabs = component(host.spec.TABS)
-                if split or not frame.visibleGlobal or group.grouped and tabs and tabs.visible then return true end
-                if group.lockTransition and actions.waitForLock(group) then return true end
+                if split or not frame.visibleGlobal or group.grouped and tabs and tabs.visible then
+                    group.missingSince = nil
+                    return true
+                end
             end
         end
-        error("native host closed or changed to an unsupported arrangement")
+        -- Re-nesting and lock changes can both retire a strip before its
+        -- replacement is readable. Draw callbacks must not advance the timeout.
+        local tick = actions.logicSequence()
+        group.missingSince = group.missingSince or tick
+        return tick - group.missingSince < 2
     end
 
     local function collectHosts(group, found, anchor)
@@ -755,7 +765,10 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
     local function reconcile(group)
         if not live(group) then error("native interface retired") end
         local preferred = group.hosts[group.current]
-        if refreshResidents(group, preferred) then return false end
+        if refreshResidents(group, preferred) then
+            group.missingSince = nil
+            return false
+        end
         local found = discover(group.area, group.previewBase or preferred)
         local previous = {}
         for _, host in ipairs(group.hosts) do
@@ -768,7 +781,9 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
                 return nil, true
             end
             if waitingForAnchor(group, split) then return nil end
+            return nil, true
         end
+        group.missingSince = nil
         anchor = updatePreview(group, preferred, anchor, found)
         local hosts = collectHosts(group, found, anchor)
         local membershipChanged = reconcileMembership(group, found, anchor, hosts, preferred, split)

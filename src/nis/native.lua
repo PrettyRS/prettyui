@@ -29,7 +29,7 @@ local View = require("src/nis/native_view").new(Host, {
 local Sort = require("src/nis/native_sort").new(Host, View, warn)
 local Reconcile = require("src/nis/native_reconcile").new(Host, View, Sort, byFrame, {
     sync = function(panel) return Native.sync(panel) end,
-    waitForLock = function(group) return group.lockReflowUntil and Runtime.logicSequence <= group.lockReflowUntil end,
+    logicSequence = function() return Runtime.logicSequence end,
     warn = warn,
 })
 local Preview = require("src/nis/native_preview").new(Host, View, {
@@ -251,7 +251,7 @@ saveGroup = function(group)
         return
     end
     for _, member in ipairs(group.members) do
-        if member._nisNativeTransaction then return end
+        if member._nisNativeTransaction or member._nisTabPress and member._nisTabPress.savedDock then return end
     end
     local frames = {}
     for _, host in pairs(group.frames) do
@@ -720,7 +720,9 @@ local function dock(panel, target, savedFree, insertion, tracing)
             stage = "initial-align"
             align(group)
             stage = "selection"
-            assert(Native.select(panel), "native page selection failed")
+            if not (created and insertion and insertion.selectNative) then
+                assert(Native.select(panel), "native page selection failed")
+            end
             group.attaching = nil
             stage = "selected-align"
             align(group)
@@ -754,6 +756,12 @@ function Native.dock(panel, target, savedFree, insertion)
     local tracing = not restoring and Trace.enabled(panel)
     return dock(panel, target, savedFree, insertion, tracing)
 end
+
+local Drops = require("src/nis/native_drop").new(Host, Native.dock, warn)
+Native.watchDrops = Drops.watch
+Native.unwatchDrops = Drops.unwatch
+Native.dropTarget = Drops.target
+Native.dropOn = Drops.commit
 
 -- Rebind by named host identity once the native layout is available. Startup
 -- restoration is allowed while locked; explicit docking still is not.
@@ -877,9 +885,6 @@ syncLock = function(group)
     local locked = NativeInterfaceSettings.isNativeEditingLocked()
     if group.locked == locked then return false end
     group.locked, group.lockTransition = locked, true
-    -- Let the client hide and rebuild a native strip across one Logic tick.
-    -- Multiple Draw callbacks during the reflow must not consume this grace.
-    group.lockReflowUntil = Runtime.logicSequence + 1
     if not WorldMap.isSuspended() then
         finishNativeSort(group, nil, true)
         local ok, problem = pcall(syncObservers, group)
@@ -1194,6 +1199,7 @@ local function clearMemberBindings(group, members)
 end
 
 function Native.shutdown()
+    Drops.shutdown()
     Native.clearPreview()
     for panel in pairs(pending) do
         panel._nisNativePending = nil

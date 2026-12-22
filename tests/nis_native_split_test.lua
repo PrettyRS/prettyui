@@ -11,6 +11,154 @@ local function cycle(f)
     f:emit("Draw")
 end
 
+local function standalonePair(f)
+    local scene = nativeScene(f)
+    local frame = scene.notes.frame
+    scene.notes.tabs.visible = false
+    frame:SetPos(-500, 100, 1, 0)
+    local panel = f:panel({ id = "paired", x = 20, y = 480 })
+    assert(panel:DockTo(frame))
+    local group = panel._nisNative.group
+    local hit = group.hosts[group.current].nativeTab.hit
+    local cursor = { x = hit.xyGlobal.x + 10, y = hit.xyGlobal.y + 10 }
+    Mouse.GetPosition = function() return cursor end
+    local function move(dx, dy)
+        cursor.x, cursor.y = cursor.x + dx, cursor.y + dy
+        f.fire(hit, ui.Hook.ONHOLD, 10, 10)
+    end
+    return panel, scene, hit, move
+end
+
+Fixture.run("dragging the sole native tab leaves the plugin at the old frame bounds", function(f)
+    local panel, scene, hit, move = standalonePair(f)
+    local changes = 0
+    panel.onBoundsChange = function() changes = changes + 1 end
+    f.fire(hit, ui.Hook.ONCLICK, 10, 10)
+    move(-350, 100)
+    cycle(f)
+    Fixture.rect(panel.root, 500, 100, 379, 357)
+    Fixture.rect(scene.notes.frame, 150, 200, 379, 357)
+    assert(not panel.root.hidden and not panel.headerLeft.hidden and scene.wrapper.y == 0)
+    assert(f:saved("paired").native.selected, "preview keeps the saved dock and selection")
+    f.expect(changes, 0, "preview does not notify bounds changes")
+    move(-80, -70)
+    f.fire(hit, ui.Hook.ONRELEASE)
+    Fixture.rect(scene.notes.frame, 70, 130, 379, 357)
+    f.expect(scene.notes.frame.position.xParentPc, 1, "native frame retains its right anchor")
+    assert(hit.destroyed and not panel._nisNative and not panel._nisTabPress)
+    f.expect(changes, 1, "drop publishes standalone bounds once")
+    assert(not f:saved("paired").native)
+    panel:Destroy()
+    f:restart()
+    panel = f:panel({ id = "paired" })
+    Fixture.rect(panel.root, 500, 100, 379, 357)
+end)
+
+Fixture.run("clicking the sole native tab selects it without separating the pair", function(f)
+    local panel, scene, hit, move = standalonePair(f)
+    f.fire(hit, ui.Hook.ONCLICK, 10, 10)
+    move(2, 1)
+    f.fire(hit, ui.Hook.ONRELEASE)
+    assert(panel._nisNative and panel.root.hidden and scene.wrapper.visibleGlobal)
+    assert(not panel._nisTabPress and not hit.destroyed)
+    assert(not f:saved("paired").native.selected)
+end)
+
+Fixture.run("repeated re-nesting and native separation survives a row rebuild and fast releases", function(f)
+    local panel, scene = standalonePair(f)
+    local frame = scene.notes.frame
+    for pass = 1, 5 do
+        local origin = frame.x
+        if pass > 1 then
+            Mouse.GetPosition = function() return nil end
+            f:begin(panel)
+            f:move(panel, origin + 24, frame.y + 8)
+            f:emit("Draw")
+            f:release(panel)
+            scene.notes:rebuild({ 9001 }, 1)
+            cycle(f)
+        end
+        local group = assert(panel._nisNative, "plugin did not dock again").group
+        assert(not next(group.hooks), "no drag observers on the hidden native strip")
+        local hit = group.hosts[group.current].nativeTab.hit
+        local cursor = { x = hit.xyGlobal.x + 10, y = hit.xyGlobal.y + 10 }
+        Mouse.GetPosition = function() return cursor end
+        f.fire(hit, ui.Hook.ONCLICK, 10, 10)
+        local delta = origin == 500 and -400 or 400
+        cursor.x = cursor.x + delta
+        if pass % 2 == 1 then
+            f.fire(hit, ui.Hook.ONHOLD, 10, 10)
+            cycle(f)
+        end
+        f.fire(hit, ui.Hook.ONRELEASE, 10 + delta, 10)
+        cycle(f)
+        assert(not panel._nisNative and not panel._nisTabPress and hit.destroyed, "failed on pass " .. pass)
+        Fixture.rect(frame, origin + delta, 100, 379, 357)
+        Fixture.rect(panel.root, origin, 100, 379, 357)
+        f.expect(scene.wrapper.y, 0, "native inset is fully removed after each drag")
+    end
+end)
+
+Fixture.run("dragging an already selected native page respects the interface lock", function(f)
+    local panel, scene, hit, move = standalonePair(f)
+    f:lock(true)
+    f.fire(hit, ui.Hook.ONCLICK, 10, 10)
+    move(-400, 100)
+    f.fire(hit, ui.Hook.ONRELEASE)
+    Fixture.rect(scene.notes.frame, 500, 100, 379, 357)
+    assert(panel._nisNative and panel.root.hidden and not panel._nisTabPress)
+    f:lock(false)
+    move(400, -100)
+    f.fire(hit, ui.Hook.ONCLICK, 10, 10)
+    move(-400, 100)
+    f.fire(hit, ui.Hook.ONDRAGCOMPLETE)
+    Fixture.rect(scene.notes.frame, 100, 200, 379, 357)
+    Fixture.rect(panel.root, 500, 100, 379, 357)
+    assert(not panel._nisNative and not panel.root.hidden)
+end)
+
+Fixture.run("a native layout refresh takes precedence over a pending drag", function(f)
+    local panel, scene, hit, move = standalonePair(f)
+    f.fire(hit, ui.Hook.ONCLICK, 10, 10)
+    move(-400, 100)
+    scene.notes.frame:SetPos(250, 50)
+    cycle(f)
+    Fixture.rect(scene.notes.frame, 250, 50, 379, 357)
+    assert(panel._nisNative and not panel._nisTabPress and hit.destroyed)
+    assert(f:saved("paired").native.selected)
+end)
+
+for _, cancel in ipairs({ "escape", "lock", "focus", "return to strip", "no space" }) do
+    Fixture.run("sole native tab rollback on " .. cancel, function(f)
+        local panel, scene, hit, move = standalonePair(f)
+        f.fire(hit, ui.Hook.ONCLICK, 10, 10)
+        move(-400, 100)
+        if cancel == "escape" then
+            f:emit("KeyDown", { gameKey = GameKey.ESCAPE })
+        elseif cancel == "lock" then
+            f:lock(true)
+        elseif cancel == "focus" then
+            f:emit("WindowFocusChanged", { hasFocus = false })
+        else
+            if cancel == "return to strip" then
+                move(400, -100)
+            else
+                scene.magic.frame:SetPos(0, 0)
+                scene.magic.frame:SetSize(500, 700)
+                scene.magic.frame.nativeShown = true
+            end
+            f.fire(hit, ui.Hook.ONRELEASE)
+        end
+        cycle(f)
+        Fixture.rect(scene.notes.frame, 500, 100, 379, 357)
+        assert(panel._nisNative and panel._nisNative.group.active == panel and not panel.root.hidden)
+        assert(
+            hit.destroyed and not panel._nisTabPress and not panel.dragFeedback and f:saved("paired").native.selected
+        )
+        f.expect(scene.wrapper.y, 28, "cancel restores the native page inset once")
+    end)
+end
+
 local function assertMixedRow(f, scene, panel, remaining)
     local binding = assert(panel._nisNative, "panel detached from its nest")
     local tab = binding.tabs[binding.group.current]
