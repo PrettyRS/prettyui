@@ -625,3 +625,157 @@ end
 Fixture.run("redock keeps the resident native page selected", function(f) redock(f, false) end)
 Fixture.run("redock selects the returning page before the resident strips rebuild", function(f) redock(f, true) end)
 Fixture.run("dropping the held native preview at the end keeps all five tabs", function(f) redock(f, true, true) end)
+
+local function magicWrapper(scene)
+    local wrapper = scene.node(1417, 9, scene.magic.body, 0, 0, 371, 309)
+    wrapper:SetSize(0, 0, 1, 1)
+    id.Component.TOPLEVEL_V2_WINDOW_ABILITY_BOOK_MAGIC__MAIN_LAYER = (1417 << 16) | 9
+    return wrapper
+end
+
+local function mergeAndSplit(f, useNotes, incomingFirst, released)
+    local scene = nativeScene(f)
+    local moving, staying, hidden = scene.notes, scene.ranged, scene.magic
+    local wrapper = scene.wrapper
+    if not useNotes then
+        moving, staying, hidden = scene.magic, scene.notes, scene.ranged
+        wrapper = magicWrapper(scene)
+    end
+    moving.frame.nativeShown, staying.frame.nativeShown, hidden.frame.nativeShown = true, true, false
+    moving.frame:SetPos(30, 200)
+    moving:rebuild({ 9003 }, 1)
+    moving.tabs.visible = false
+    hidden.frame:SetPos(500, 100)
+    staying:rebuild({ 9001, 9002 }, 1)
+    hidden:rebuild({ 9001, 9002 }, 2)
+    local a = f:panel({ id = "incoming-a", x = 20, y = 400 })
+    local b = f:panel({ id = "incoming-b", x = 320, y = 400 })
+    local c = f:panel({ id = "resident", x = 620, y = 400 })
+    if not incomingFirst then assert(c:DockTo(staying.frame)) end
+    assert(a:DockTo(moving.frame))
+    assert(b:DockTo(moving.frame))
+    if incomingFirst then assert(c:DockTo(staying.frame)) end
+    cycle(f)
+    local stack = c._nisNative.group
+    local departing = a._nisNative.group.hosts[1].spec.name
+    local oldHit = a._nisNative.tabs[1].hit
+    assert(wrapper.y == 28)
+    moving.frame:SetPos(500, 100)
+    moving.tabs.visible = true
+    staying.frame.nativeShown = false
+    moving:rebuild({ 9001, 9002, 9003 }, 3)
+    if released then cycle(f) end
+    staying:rebuild({ 9001, 9002, 9003 }, 1)
+    if released then
+        cycle(f)
+        assert(a._nisNative.group == stack, "one stale hidden copy must not keep the merged tabs suspended")
+    end
+    hidden:rebuild({ 9001, 9002, 9003 }, 2)
+    cycle(f)
+    assert(a._nisNative and b._nisNative and c._nisNative, "merge ejected a plugin")
+    assert(a._nisNative.group == stack and b._nisNative.group == stack and c._nisNative.group == stack, "two owners")
+    assert(#stack.members == 3 and stack.hosts[stack.current].frame == moving.frame)
+    assert(oldHit.destroyed and #f:saved("incoming-a").native.frames == 3)
+    assert(wrapper.y == 0)
+    local source = moving.backgrounds[3]
+    nativeHook(source, ui.Hook.ONCLICK)
+    if released then
+        nativeHook(source, ui.Hook.ONRELEASE)
+        cycle(f)
+    else
+        nativeHook(source, ui.Hook.ONDRAG)
+    end
+    moving.frame:SetPos(30, 200)
+    moving:rebuild({ 9003 }, 1)
+    -- The torn-out page can paint its own one-tab row before the remaining
+    -- stack becomes visible or the client hides the single tab.
+    if released then
+        cycle(f)
+        assert(stack.transient, "the moving frame must not take ownership while the stack rebuilds")
+    end
+    staying.frame.nativeShown = true
+    staying:rebuild({ 9001, 9002 }, 1)
+    hidden:rebuild({ 9001, 9002 }, 2)
+    cycle(f)
+    assert(stack.hosts[stack.current].frame == staying.frame, "plugins followed the departing tab")
+    moving.tabs.visible = false
+    cycle(f)
+    assert(#stack.members == 3 and #stack.hosts == 2)
+    for _, panel in ipairs({ a, b, c }) do
+        assert(panel._nisNative and panel._nisNative.group == stack)
+        assert(panel:SelectTab() and not panel.root.hidden)
+        f.expect(panel.root.x, staying.frame.x + staying.body.x, "plugin stays with the residual stack")
+        local saved = f:saved(panel._nisPersistenceID).native
+        assert(#saved.frames == 2 and saved.frame ~= departing)
+        assert(saved.frames[1] ~= departing and saved.frames[2] ~= departing)
+        assert(not moving.body.hidden and wrapper.y == 0)
+    end
+    for _, panel in ipairs({ a, b, c }) do
+        panel:Destroy()
+    end
+    f:restart()
+    local restored = f:panel({ id = "incoming-a" })
+    cycle(f)
+    local group = assert(restored._nisNative).group
+    assert(group.hosts[group.current].frame == staying.frame and #group.hosts == 2)
+end
+
+Fixture.run(
+    "Notes merges into a mixed stack and leaves its plugins behind",
+    function(f)
+        mergeAndSplit(f, true, false, false)
+    end
+)
+Fixture.run(
+    "Magic merges into a mixed stack and leaves its plugins behind after release",
+    function(f)
+        mergeAndSplit(f, false, true, true)
+    end
+)
+
+Fixture.run("two single-native docks leave both plugins with the stationary window", function(f)
+    local scene = nativeScene(f)
+    local staying, moving = scene.notes, scene.magic
+    local wrapper = magicWrapper(scene)
+    moving.frame.nativeShown = true
+    staying.tabs.visible, moving.tabs.visible = false, false
+    staying:rebuild({ 9001 }, 1)
+    local a = f:panel({ id = "traveller", x = 20, y = 400 })
+    local b = f:panel({ id = "stationary", x = 410, y = 400 })
+    assert(a:DockTo(moving.frame) and b:DockTo(staying.frame))
+    local old = a._nisNative.free
+    cycle(f)
+    moving.frame:SetPos(500, 100)
+    moving.frame.nativeShown = false
+    staying.tabs.visible, moving.tabs.visible = true, true
+    staying:rebuild({ 9003, 9001 }, 2)
+    moving:rebuild({ 9003, 9001 }, 1)
+    cycle(f)
+    local stack = assert(b._nisNative).group
+    assert(a._nisNative.group == stack and #stack.hosts == 2)
+    assert(wrapper.y == 0 and scene.wrapper.y == 0)
+    nativeHook(staying.backgrounds[1], ui.Hook.ONCLICK)
+    staying.frame.nativeShown, moving.frame.nativeShown = false, true
+    cycle(f)
+    nativeHook(moving.backgrounds[1], ui.Hook.ONCLICK)
+    nativeHook(moving.backgrounds[1], ui.Hook.ONDRAG)
+    moving.frame:SetPos(50, 200)
+    staying.frame.nativeShown = true
+    staying.tabs.visible, moving.tabs.visible = false, false
+    staying:rebuild({ 9001 }, 1)
+    moving:rebuild({ 9003 }, 1)
+    cycle(f)
+    assert(#stack.hosts == 1 and stack.hosts[1].frame == staying.frame)
+    assert(scene.wrapper.y == 28 and wrapper.y == 0)
+    for _, panel in ipairs({ a, b }) do
+        assert(panel._nisNative.group == stack)
+        local hit = panel._nisNative.tabs[1].hit
+        f.expect(f.hitAt(scene.area, hit.x + 2, hit.y + 2), hit, "plugin tab still receives input")
+        f.fire(hit, ui.Hook.ONCLICK, 2, 2)
+        f.fire(hit, ui.Hook.ONRELEASE)
+        cycle(f)
+        assert(stack.active == panel and not panel.root.hidden)
+    end
+    a:Undock()
+    Fixture.rect(a.root, old.x, old.y, old.width, old.height)
+end)

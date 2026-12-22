@@ -259,6 +259,17 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
         if not ok then recoverGroup(group, problem) end
     end
 
+    -- A merge can retire an earlier entry and shift the surviving group
+    -- into the next slot of this reverse traversal. Process it only once.
+    local function visitGroups(visit)
+        local last
+        for index = #groups, 1, -1 do
+            local group = groups[index]
+            if group and group ~= last then visit(group) end
+            last = group
+        end
+    end
+
     local function tick()
         if WorldMap.isSuspended() then return end
         Runtime.logicSequence = Runtime.logicSequence + 1
@@ -287,9 +298,7 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
         Preview.validate()
         Runtime.stop()
         -- Reconcile one shared group at a time; native clients own frame geometry.
-        for groupIndex = #groups, 1, -1 do
-            tickGroup(groups[groupIndex])
-        end
+        visitGroups(tickGroup)
     end
 
     local function checkDrawLayout(group)
@@ -334,9 +343,7 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
 
     local function beforeDraw()
         if WorldMap.isSuspended() then return end
-        for index = #groups, 1, -1 do
-            drawGroup(groups[index])
-        end
+        visitGroups(drawGroup)
     end
 
     function Runtime.start()

@@ -335,10 +335,11 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
     end
 
     local function confirmsJoin(group, found, host, preferred)
-        if not host.grouped then return false end
+        if not host.grouped or byFrame[host.key] == group then return false end
         for _, other in ipairs(found) do
             if group.frames[other.key] and related(host, other) then return true end
         end
+        if byFrame[host.key] then return false end
         -- The returned page can be selected before resident copies repaint.
         local icon = group.departed and group.departed[host.key]
         return icon
@@ -385,7 +386,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         local anchor = incomingAnchor(group, found) or visibleAnchor(group, found, preferred)
         if anchor then return anchor end
         for _, host in ipairs(found) do
-            if host.frame.visibleGlobal and not byFrame[host.key] and confirmsJoin(group, found, host, preferred) then
+            if host.frame.visibleGlobal and confirmsJoin(group, found, host, preferred) then
                 return host
             end
         end
@@ -700,7 +701,16 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
     local function selectAnchor(group, found, preferred)
         local split = group.split
         if not split then
-            local staying, released = Split.afterRelease(group, found, preferred)
+            local staying, released, partial = Split.afterRelease(group, found, preferred)
+            if partial then
+                -- Draw may run more than once per tick. Bound the wait in case
+                -- the other pages were closed instead of being split off.
+                local tick = actions.logicSequence()
+                group.splitSince = group.splitSince or tick
+                if tick - group.splitSince < 4 then return nil end
+            else
+                group.splitSince = nil
+            end
             if not staying then return ordinaryAnchor(group, found, preferred), nil end
             Split.settle(group, staying, true, released)
             return staying, released
@@ -733,7 +743,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
     end
 
     local function collectHosts(group, found, anchor)
-        local hosts = {}
+        local hosts, peer = {}, nil
         for _, host in ipairs(found) do
             local handoff = group.selectionHandoff
                 and group.frames[host.key]
@@ -743,13 +753,71 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
                 and host.frame.x == anchor.frame.x
                 and host.frame.y == anchor.frame.y
             if related(anchor, host) or handoff then
-                if byFrame[host.key] and byFrame[host.key] ~= group then
-                    error("native host belongs to another docked group")
-                end
+                local owner = byFrame[host.key]
+                if owner and owner ~= group and peer and peer ~= owner then return nil end
+                if owner and owner ~= group then peer = owner end
                 hosts[#hosts + 1] = host
             end
         end
-        return hosts
+        return hosts, peer
+    end
+
+    -- A tab moving between two stacks must leave its plugins behind. Only
+    -- absorb a group when the new row accounts for every frame it owned.
+    local function mergedCount(group, keys, allowHidden)
+        if group.nativeSort or group.split or group.tabDrag or group.incomingPreview or group.attaching then return end
+        local count, matched = 0, false
+        for key, saved in pairs(group.frames) do
+            if keys[key] then
+                matched = true
+            else
+                -- A hidden resident may still paint its old strip. Require
+                -- another copy from that stack to confirm the new row.
+                local frame = allowHidden and component(saved.spec.frame)
+                if not frame or frame.visibleGlobal or not same(frame.parent, group.area) then return end
+            end
+            count = count + 1
+        end
+        if matched then return count end
+    end
+
+    local function ownsMerge(group, peer, hosts, anchor)
+        if not anchor.grouped or anchor.previewIncoming then return false end
+        local keys = {}
+        for _, host in ipairs(hosts) do
+            if host.previewIncoming or host.frame.visibleGlobal and host ~= anchor then return false end
+            keys[host.key] = true
+        end
+        local own, other = mergedCount(group, keys, true), mergedCount(peer, keys, false)
+        if not own or not other or own + other ~= #anchor.backgrounds then return false end
+        -- Both coordinators can see the same update. Only one rebuilds the
+        -- row, irrespective of creation order or which native page is visible.
+        if own ~= other then return own > other end
+        local function stationary(g)
+            local chrome = g.hosts[g.current].chrome
+            return chrome.x == anchor.frame.x and chrome.y == anchor.frame.y
+        end
+        if stationary(group) ~= stationary(peer) then return stationary(group) end
+        return group.hookID < peer.hookID
+    end
+
+    local function absorb(group, peer)
+        -- Tab handlers close over their original group. Rebuild them with
+        -- the new row while keeping each plugin's standalone bounds intact.
+        if not peer.grouped then releaseStandaloneInset(peer, peer.hosts[peer.current]) end
+        for _, panel in ipairs(peer.members) do
+            for _, tab in ipairs(peer.bindings[panel].tabs) do
+                destroyTab(tab)
+            end
+        end
+        for _, panel in ipairs(peer.members) do
+            local binding = peer.bindings[panel]
+            binding.group, binding.tabs, binding.beforeNative = group, {}, nil
+            group.members[#group.members + 1] = panel
+            group.bindings[panel] = binding
+        end
+        peer.members, peer.bindings = {}, {}
+        actions.finishGroup(peer)
     end
 
     local function hostsChanged(group, hosts)
@@ -785,9 +853,14 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         end
         group.missingSince = nil
         anchor = updatePreview(group, preferred, anchor, found)
-        local hosts = collectHosts(group, found, anchor)
+        local hosts, peer = collectHosts(group, found, anchor)
+        if not hosts then return nil end
+        if peer then
+            if not ownsMerge(group, peer, hosts, anchor) then return nil end
+            absorb(group, peer)
+        end
         local membershipChanged = reconcileMembership(group, found, anchor, hosts, preferred, split)
-        if not hostsChanged(group, hosts) then
+        if not peer and not hostsChanged(group, hosts) then
             for index, host in ipairs(hosts) do
                 refreshHost(group, group.hosts[index], host)
             end

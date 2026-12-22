@@ -29,6 +29,7 @@ local View = require("src/nis/native_view").new(Host, {
 local Sort = require("src/nis/native_sort").new(Host, View, warn)
 local Reconcile = require("src/nis/native_reconcile").new(Host, View, Sort, byFrame, {
     sync = function(panel) return Native.sync(panel) end,
+    finishGroup = function(group) return finishGroup(group) end,
     logicSequence = function() return Runtime.logicSequence end,
     warn = warn,
 })

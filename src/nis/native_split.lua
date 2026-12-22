@@ -75,7 +75,7 @@ function Split.afterRelease(group, found, previous)
             end
         end
     end
-    if not staying or not moving or moving.grouped and #moving.backgrounds ~= 1 then return end
+    if not moving or moving.grouped and #moving.backgrounds ~= 1 then return end
     local icon = moving.grouped and moving.backgrounds[1].icon or moving.nativeIcon
     local split = { backgrounds = previous.backgrounds, away = { [moving.key] = true } }
     for index, bg in ipairs(previous.backgrounds) do
@@ -84,7 +84,11 @@ function Split.afterRelease(group, found, previous)
             split.index = index
         end
     end
-    if not split.index or not residualRow(staying, split) then return end
+    if not split.index then return end
+    -- The client can expose the detached page before painting its former
+    -- neighbours. Keep the original row for the next partition check.
+    if not staying and count == 1 and #group.hosts > 1 then return nil, nil, true end
+    if not staying or not residualRow(staying, split) then return end
     return staying, split
 end
 
