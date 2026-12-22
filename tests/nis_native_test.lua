@@ -180,7 +180,37 @@ for _, grouped in ipairs({ true, false }) do
     end
 end
 
+run("native window motion between Logic ticks carries the tab, input and page on each Draw", function(f)
+    local scene = nativeScene(f)
+    local panel = f:panel()
+    local frame = scene.notes.frame
+    assert(panel:DockTo(frame))
+    f:emit("Logic")
+    f:emit("Draw")
+    local own, content = tab(panel), panel.content
+    local offsetX, offsetY = own.hit.x - frame.x, own.hit.y - frame.y
+    local resizes = 0
+    panel.root:Subscribe(ui.Hook.ONRESIZE, "motion", function() resizes = resizes + 1 end)
+    for _, pos in ipairs({ { 475, 126 }, { 467, 144 }, { 483, 111 } }) do
+        frame:SetPos(pos[1], pos[2])
+        f:emit("Draw")
+        f.expect(own.visual.xyGlobal.x, frame.xyGlobal.x + offsetX, "tab follows the frame horizontally")
+        f.expect(own.visual.xyGlobal.y, frame.xyGlobal.y + offsetY, "tab follows the frame vertically")
+        f.expect(own.hit.xyGlobal.x, own.visual.xyGlobal.x, "tab hit follows the artwork")
+        f.expect(own.hit.xyGlobal.y, own.visual.xyGlobal.y, "tab hit follows the artwork")
+        f.expect(content.xyGlobal.x, scene.notes.body.xyGlobal.x, "page stays inside the native body")
+        f.expect(content.xyGlobal.y, scene.notes.body.xyGlobal.y, "page stays inside the native body")
+    end
+    frame:SetPos(490, 133)
+    f:emit("Logic")
+    f.expect(content.xyGlobal.y, scene.notes.body.xyGlobal.y, "Logic continues from the last drawn position")
+    assert(panel.content == content and tab(panel) == own and not panel.root.hidden)
+    f.expect(resizes, 0, "translation does not resize the page")
+end)
+
 run("same-ID native input replacement rebinds on first Logic and repaint on Draw", function(f)
+    local previousLog, warnings = log, {}
+    log = function(message) warnings[#warnings + 1] = message end
     local scene = nativeScene(f)
     local panel = f:panel()
     assert(panel:DockTo(scene.notes.frame))
@@ -214,6 +244,23 @@ run("same-ID native input replacement rebinds on first Logic and repaint on Draw
     nativeClick(f, replacement)
     panel:SelectTab()
     assert(panel._nisNative == binding and not panel.root.hidden)
+    log = previousLog
+    assert(#warnings == 0, warnings[1])
+end)
+
+run("a native drag hook cleared before locking does not break the dock", function(f)
+    local scene = nativeScene(f)
+    local panel = f:panel()
+    assert(panel:DockTo(scene.notes.frame))
+    local binding = panel._nisNative
+    local background = scene.notes.backgrounds[1]
+    background.subscriptions[ui.Hook.ONDRAG] = nil
+    f:lock(true)
+    f:emit("Logic")
+    assert(panel._nisNative == binding and not binding.group.failure, binding.group.failure)
+    f:lock(false)
+    assert(background.subscriptions[ui.Hook.ONDRAG][binding.group.hookID])
+    nativeClick(f, background)
 end)
 
 run("native preview cancels cleanly; docking retains content and undocking restores bounds", function(f)
@@ -444,6 +491,49 @@ run("native rebuilds and lock changes retain membership, selection and tab paint
     )
 end)
 
+run("a native strip can disappear between two row rebuilds without a lock change", function(f)
+    local scene = nativeScene(f)
+    scene.ranged.tabs.visible = false
+    local panel = f:panel()
+    assert(panel:DockTo(scene.notes.frame))
+    local binding = panel._nisNative
+    for _ = 1, 3 do
+        scene.notes.tabs.visible = false
+        for _ = 1, 6 do
+            f:emit("Draw")
+        end
+        f:emit("Logic")
+        assert(panel._nisNative == binding and not binding.group.failure)
+        scene.notes.tabs.visible = true
+        f:emit("Logic")
+        assert(panel._nisNative == binding and not panel.root.hidden)
+    end
+end)
+
+run("a lock repaint can briefly hide the only available native strip", function(f)
+    local scene = nativeScene(f)
+    scene.ranged.tabs.visible = false
+    local panel = f:panel()
+    assert(panel:DockTo(scene.notes.frame))
+    local binding, content = panel._nisNative, panel.content
+    scene.notes.tabs.visible = false
+    f:lock(true)
+    f:emit("Draw")
+    f:emit("Logic")
+    f:emit("Draw")
+    scene.notes.tabs.visible = true
+    f:emit("Logic")
+    f:emit("Draw")
+    assert(panel._nisNative == binding and panel.content == content and not panel.root.hidden)
+
+    scene.notes.tabs.visible = false
+    f:lock(false)
+    for _ = 1, 8 do
+        f:emit("Logic")
+    end
+    assert(not panel._nisNative and not panel.root.hidden, "a permanently unsupported host still releases the panel")
+end)
+
 run("overflow scrolls the mixed row without changing selection and restores native scroll state", function(f)
     local scene = nativeScene(f)
     for _, host in ipairs({ scene.notes, scene.ranged }) do
@@ -463,6 +553,13 @@ run("overflow scrolls the mixed row without changing selection and restores nati
     local overflow = host.overflow
     assert(not tab(panel).hit.hidden, "joining reveals the selected overflowing tab")
     f.expect(host.tabs.scrollWidth, 128, "scroll extent includes the own tab")
+    f:emit("Logic")
+    f:emit("Draw")
+    local left, top = overflow.leftHit.x, overflow.rightHit.y
+    host.frame:SetPos(host.frame.x - 20, host.frame.y + 35)
+    f:emit("Draw")
+    f.expect(overflow.leftHit.x, left - 20, "left scroll button follows the window")
+    f.expect(overflow.rightHit.y, top + 35, "right scroll button follows the window")
     for _ = 1, 6 do
         f.fire(overflow.leftHit, ui.Hook.ONCLICK)
     end

@@ -141,6 +141,7 @@ local function stateFor(staticParent)
             cursor = 0,
             occupied = nil,
             reserved = {},
+            verifiedParents = setmetatable({}, { __mode = "k" }),
             interfaceID = staticParent.interfaceID,
             staticID = staticParent.staticID,
         }
@@ -165,8 +166,8 @@ end
 
 -- A full-ID lookup is usable only when it can also resolve a known dynamic
 -- parent. Otherwise a nil candidate could conceal nested native components.
-local function nativeOccupant(staticParent, state, parent, categoryID, dynamicID)
-    local interfaces = loadedInterface(state)
+local function nativeOccupant(staticParent, state, parent, categoryID, dynamicID, interfaces)
+    interfaces = interfaces or loadedInterface(state)
     if
         state.fullLookup ~= false
         and interfaces
@@ -177,6 +178,7 @@ local function nativeOccupant(staticParent, state, parent, categoryID, dynamicID
     then
         if
             parent ~= staticParent
+            and state.verifiedParents[parent] ~= interfaces.GetComponent
             and sameComponent(parent.parentStatic, staticParent)
             and type(parent.categoryID) == "number"
             and parent.categoryID >= 0
@@ -185,7 +187,11 @@ local function nativeOccupant(staticParent, state, parent, categoryID, dynamicID
         then
             local resolved =
                 interfaces:GetComponent(state.interfaceID, state.staticID, parent.categoryID, parent.dynamicID)
-            if not sameComponent(resolved, parent) then state.fullLookup = false end
+            if not sameComponent(resolved, parent) then
+                state.fullLookup = false
+            else
+                state.verifiedParents[parent] = interfaces.GetComponent
+            end
         end
         if state.fullLookup ~= false then
             return interfaces:GetComponent(state.interfaceID, state.staticID, categoryID, dynamicID) ~= nil
@@ -257,7 +263,8 @@ function Components.release(reservation)
     end
 end
 
-local function inheritedPreflight(parent, staticParent, state)
+local function inheritedPreflight(parent, staticParent, state, interfaces)
+    interfaces = interfaces or loadedInterface(state)
     local categoryID, start
     if parent == staticParent or parent.categoryID == -1 then
         categoryID, start = 0, 0
@@ -282,11 +289,13 @@ local function inheritedPreflight(parent, staticParent, state)
     if start > limit then error(INHERITED_EXHAUSTED, 3) end
     -- An empty final slot proves native ID generation can stay in bounds.
     -- Only reservations require finding the exact first free ID ourselves.
-    if next(state.reserved) == nil and not nativeOccupant(staticParent, state, parent, categoryID, limit) then
+    if
+        next(state.reserved) == nil and not nativeOccupant(staticParent, state, parent, categoryID, limit, interfaces)
+    then
         return
     end
     for dynamicID = start, limit do
-        if not nativeOccupant(staticParent, state, parent, categoryID, dynamicID) then
+        if not nativeOccupant(staticParent, state, parent, categoryID, dynamicID, interfaces) then
             if reservedAt(state, categoryID, dynamicID) then
                 error(RESERVED_INHERITED, 3)
             end
@@ -298,7 +307,7 @@ end
 
 local function register(component, parent, staticParent, state, policy)
     local scope = Lifetime.register(component, WorldMap.untrack, parent)
-    Components.setPolicy(component, policy)
+    policies[component] = policy
     knownHosts[component] = staticParent
     local slot = slotOf(scope.categoryID, scope.dynamicID)
     if slot and state.occupied then state.occupied[slot] = true end
@@ -381,9 +390,12 @@ function Components.newContent(parent, options)
     return register(ui.Layer.new(parent), parent, staticParent, state, policy)
 end
 
-local function claimAutoSlot(nativeType, parent, staticParent, state, policy, occupied, slot)
+local function claimAutoSlot(nativeType, parent, staticParent, state, policy, occupied, slot, interfaces)
     local categoryID, dynamicID = pairAt(slot)
-    if Components.isOccupied(parent, categoryID, dynamicID) then
+    if
+        reservedAt(state, categoryID, dynamicID)
+        or nativeOccupant(staticParent, state, parent, categoryID, dynamicID, interfaces)
+    then
         if occupied then occupied[slot] = true end
         return nil
     end
@@ -397,12 +409,12 @@ end
 function Components.new(nativeType, parent, options)
     local staticParent = staticParentOf(parent)
     local state = stateFor(staticParent)
-    loadedInterface(state)
+    local interfaces = loadedInterface(state)
     local policy = Components.policyOf(parent, options)
     -- Native static roots must never receive explicit IDs, including for an
     -- opted-in auto root. Save its policy for managed descendants.
     if parent == staticParent or parent.categoryID == -1 or policy == "legacy" then
-        inheritedPreflight(parent, staticParent, state)
+        inheritedPreflight(parent, staticParent, state, interfaces)
         return register(nativeType.new(parent), parent, staticParent, state, policy)
     end
 
@@ -417,7 +429,7 @@ function Components.new(nativeType, parent, options)
             local slot = (state.cursor + offset) % CAPACITY
             local component
             if not (occupied and occupied[slot]) then
-                component = claimAutoSlot(nativeType, parent, staticParent, state, policy, occupied, slot)
+                component = claimAutoSlot(nativeType, parent, staticParent, state, policy, occupied, slot, interfaces)
             end
             if component then return component end
         end

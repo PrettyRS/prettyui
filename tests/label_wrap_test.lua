@@ -5,6 +5,7 @@ local function expect(actual, expected, message)
 end
 
 local created = {}
+local positionWrites, measurements = 0, 0
 
 -- Resolve native size anchors on access, so a component follows its ancestors' size changes.
 local function component(parent, categoryID, dynamicID)
@@ -24,6 +25,7 @@ local function component(parent, categoryID, dynamicID)
         end,
     })
     function value:SetPos(x, y)
+        positionWrites = positionWrites + 1
         self.x, self.y = x, y
     end
     function value:SetSize(w, h, wa, ha)
@@ -77,6 +79,7 @@ local CHARACTER_WIDTH = 7
 local font = {
     baseline = 18,
     GetStringLineCount = function(_, text, width)
+        measurements = measurements + 1
         return math.max(1, math.ceil(#text * CHARACTER_WIDTH / width))
     end,
     GetStringWidth = function(_, text) return #text * CHARACTER_WIDTH end,
@@ -261,5 +264,82 @@ expect(directDefault.root.height, ROW_HEIGHT, "a direct list without maxLines ke
 expect(directDefault.items[1].label.subscriptions.ONRESIZE, nil, "a direct list without maxLines watches no resizes")
 resizeParent(parent, 1400, view, fitView)
 expect(direct.root.height, 2 * ROW_HEIGHT, "a direct list shrinks back when its parent widens")
+
+-- Initial wrapping must measure once without repositioning the rows already added.
+do
+    local host = component()
+    host:SetSize(800, 1000)
+    local page = SimpleView.new(host, { width = -400, widthAnchor = 1, height = 10000, scrollable = false })
+    local oldWrites, oldMeasurements = positionWrites, measurements
+    local labels = {}
+    local count = 40
+    for index = 1, count do
+        labels[index] = page:AddText(LONG)
+    end
+    expect(positionWrites - oldWrites <= count * 3, true, "appending wrapped labels keeps native writes linear")
+    expect(measurements - oldMeasurements, count, "initial native width reuses the successful measurement")
+    expect(labels[1].height > 24, true, "the construction budget exercises wrapped text")
+    expect(labels[2].y, labels[1].y + labels[1].height + TEXT_GAP, "the first placement uses the measured height")
+    local wideHeight = labels[1].height
+    resizeParent(host, 600, page)
+    expect(labels[1].height > wideHeight, true, "premeasured labels still grow on native resize")
+    expect(labels[2].y, labels[1].y + labels[1].height + TEXT_GAP, "native resize still reflows following rows")
+    resizeParent(host, 800, page)
+    expect(labels[1].height, wideHeight, "premeasured labels shrink again on native resize")
+
+    local anchored = page:AddText({ text = LONG, width = -80, widthAnchor = 1 })
+    expect(
+        anchored.height,
+        (linesAt(anchored.width) - 1) * 18 + 24,
+        "initial measurement resolves negative width offsets"
+    )
+    local fractional = page:AddText({ text = LONG, width = 10, widthAnchor = 0.5 })
+    expect(
+        fractional.height,
+        (linesAt(fractional.width) - 1) * 18 + 24,
+        "initial measurement resolves fractional anchors"
+    )
+    local cappedText = page:AddTitle({ text = LONG, width = 80, maxLines = 2, lineSpacing = 30 })
+    expect(cappedText.height, 66, "initial title height respects line spacing and maxLines")
+    local fixed = page:AddText({ text = LONG, height = 31 })
+    expect(fixed.height, 31, "explicit height remains fixed")
+    expect(fixed.subscriptions.ONRESIZE, nil, "explicit height does not acquire an automatic resize hook")
+    page:Destroy()
+end
+
+-- Layout can enable the scrollbar between predicting a width and creating its label.
+do
+    local host = component()
+    host:SetSize(400, 800)
+    local page = SimpleView.new(host, { width = 200, height = 60 })
+    page:AddText("Short")
+    local thresholdText = string.rep("a", 24)
+    local label = page:AddText(thresholdText)
+    expect(page.scrollbarVisible, true, "the appended row enables the scrollbar")
+    expect(label.width, 154, "the scrollbar narrows the new label before its resize binding")
+    expect(label.height, 42, "an actual native width mismatch corrects the predicted height")
+    page:Destroy()
+end
+
+-- A failed premeasurement must leave the later native resize measurement usable.
+do
+    local host = component()
+    host:SetSize(400, 800)
+    local page = SimpleView.new(host, { width = 200, height = 800 })
+    local measure = font.GetStringLineCount
+    local failed = false
+    font.GetStringLineCount = function(...)
+        if not failed then
+            failed = true
+            error("font temporarily unavailable")
+        end
+        return measure(...)
+    end
+    local label = page:AddText(LONG)
+    font.GetStringLineCount = measure
+    expect(failed, true, "the scenario fails initial measurement")
+    expect(label.height, (linesAt(label.width) - 1) * 18 + 24, "the native measurement recovers after failure")
+    page:Destroy()
+end
 
 print("label_wrap_test: ok")

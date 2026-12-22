@@ -25,8 +25,6 @@ function NativeSort.new(Host, View, warn)
     local HEIGHT = Host.HEIGHT
     local WIDTH = Host.WIDTH
     local SEAM = Host.SEAM
-    local restoreArtwork = View.restoreArtwork
-    local hideSeams = View.hideSeams
     local nativePage = View.nativePage
     local selectTab = View.selectTab
     local alignTab = View.alignTab
@@ -672,7 +670,14 @@ function NativeSort.new(Host, View, warn)
     local function unsubscribeHook(group, hook, kind)
         if not hook.subscribed[kind] then return end
         hook.subscribed[kind] = nil
-        Components.unsubscribe(hook.component, kind, group.hookID)
+        -- Rebuilding a native row can reuse a component ID with an empty hook
+        -- table. Lifetime has already disabled our old callback in either case.
+        local ok, problem = pcall(Components.unsubscribe, hook.component, kind, group.hookID)
+        if ok then return end
+        local message = tostring(problem)
+        if message:match("Component doesn't have any active hooks$") then return end
+        if message:match("Component doesn't have any active hook of type [%w_]+$") then return end
+        error(problem, 0)
     end
 
     local function restoreDragRendering(hook)
@@ -745,9 +750,11 @@ function NativeSort.new(Host, View, warn)
                     if group.nativeSort then group.nativeSort.finishing = true end
                     group.nativePress = hook.dragObserved and nativeSortPress(group, hook, x, y) or nil
                     if not group.dead and #group.members > 0 then
+                        -- The client may rebuild the strip before the next Logic
+                        -- tick. Give the native page its content back now, even
+                        -- if tab alignment has to wait for the replacement row.
+                        nativePage(group)
                         group.pending, group.paintPending = true, true
-                        hideSeams(group) -- immediate, before native script/listener processing
-                        restoreArtwork(group)
                     end
                 end)
             )

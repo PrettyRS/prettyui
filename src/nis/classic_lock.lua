@@ -6,38 +6,21 @@ local SpriteButton = require("src/sprite_button")
 local WorldMap = require("src/core/world_map")
 
 local ClassicLock = {}
-local owners = setmetatable({}, { __mode = "k" })
-local settingsOwner = {}
-local button, parent
+local EVENT_ID = "prettyui_classic_lock"
+local classicTransmitID = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP
+local started = false
+local button, parent, parentHeight
 local SIZE = 18
 local RIGHT_MARGIN = 22
 local TOP = 223
 
-local function loaded(panel)
-    return panel and not panel._destroyed and panel.root and Lifetime.available(Lifetime.scope(panel.root)) ~= nil
-end
-
-local function activeOwner()
-    for panel in pairs(owners) do
-        if
-            loaded(panel)
-            and panel:IsActive()
-            and panel.root.hidden ~= true
-            and not panel._nisTopLevelHidden
-            and panel.parent.visibleGlobal ~= false
-        then
-            return panel
-        end
-    end
-end
-
 local function destroyButton()
     if button then button:Destroy() end
-    button, parent = nil, nil
+    button, parent, parentHeight = nil, nil, nil
 end
 
-local function createButton(owner)
-    parent = owner.parent
+local function createButton(area)
+    parent = area
     button = SpriteButton.new(
         parent,
         "LOCK",
@@ -45,7 +28,7 @@ local function createButton(owner)
             Settings.set("allowClassicMovement", not Settings.get("allowClassicMovement"))
         end,
         {
-            _categoryPolicy = Components.policyOf(owner.root),
+            categoryID = "auto",
             size = SIZE,
             toggleable = true,
             disabled = Settings.get("allowClassicMovement"),
@@ -56,24 +39,27 @@ local function createButton(owner)
 end
 
 function ClassicLock.sync()
-    local owner = activeOwner()
-    if button and (not button.root or ui.Interfaces:GetInterface(button.interfaceID) == nil) then destroyButton() end
-    local visible = owner ~= nil
-        and Settings.get("showClassicLockButton")
+    if not started then return end
+    if button and not Lifetime.available(Lifetime.scope(button.root)) then destroyButton() end
+    local wanted = Settings.get("showClassicLockButton")
         and NativeInterfaceSettings.isClassicUI()
         and not WorldMap.isSuspended()
-    if visible and (not button or not button.root or parent ~= owner.parent) then
+    local area = wanted and ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__GAME_AREA) or nil
+    local visible = area ~= nil and NativeInterfaceSettings.isTopLevelVisible(area)
+    if visible and (not button or not Components.sameComponent(parent, area)) then
         destroyButton()
-        createButton(owner)
+        createButton(area)
     end
-    if not button or not button.root then return end
+    if not button then return end
     local allowed = Settings.get("allowClassicMovement")
-    if button.disabled ~= allowed then button:SetDisabled(allowed) end
-    button:SetTooltip(allowed and "Lock all PrettyUI components" or "Unlock all PrettyUI components")
-    if visible then
-        local y = math.min(TOP, math.max(0, parent.height - SIZE))
+    if button.disabled ~= allowed then
+        button:SetDisabled(allowed)
+        button:SetTooltip(allowed and "Lock all PrettyUI components" or "Unlock all PrettyUI components")
+    end
+    if visible and parentHeight ~= area.height then
+        parentHeight = area.height
+        local y = math.min(TOP, math.max(0, parentHeight - SIZE))
         button.root:SetPos(-RIGHT_MARGIN, y, 1, 0, 1, 0)
-        button.root:SetSize(SIZE, SIZE)
     end
     Components.setHidden(button.root, not visible)
     button.root.enabled = visible
@@ -84,21 +70,27 @@ function ClassicLock.sync()
     end
 end
 
-function ClassicLock.register(panel)
-    local first = next(owners) == nil
-    owners[panel] = true
-    if first then Settings.watch(settingsOwner, ClassicLock.sync) end
-    ClassicLock.sync()
+local function onVarTransmit(event)
+    if event.var.id == classicTransmitID then ClassicLock.sync() end
 end
 
-function ClassicLock.unregister(panel)
-    owners[panel] = nil
-    if next(owners) == nil then
-        Settings.unwatch(settingsOwner)
-        destroyButton()
-    else
-        ClassicLock.sync()
-    end
+function ClassicLock.start()
+    if started then return end
+    started = true
+    Settings.watch(ClassicLock, ClassicLock.sync)
+    Event.Logic.Subscribe(EVENT_ID, ClassicLock.sync)
+    Event.VarTransmit.Subscribe(EVENT_ID, onVarTransmit)
+    WorldMap.watch(ClassicLock, ClassicLock.sync)
+end
+
+function ClassicLock.shutdown()
+    if not started then return end
+    started = false
+    Settings.unwatch(ClassicLock)
+    Event.Logic.Unsubscribe(EVENT_ID)
+    Event.VarTransmit.Unsubscribe(EVENT_ID)
+    WorldMap.unwatch(ClassicLock)
+    destroyButton()
 end
 
 function ClassicLock.button()

@@ -68,25 +68,41 @@ local function textOptions(value)
     return copy
 end
 
-local function bindWrapping(owner, label, options, isTitle)
-    local measuredWidth, measuredText
+local function wrappedHeight(text, width, font, options, isTitle, maxLines)
+    local succeeded, count = pcall(function() return font:GetStringLineCount(text, width, false, false, false) end)
+    if not succeeded then return nil end
+    if maxLines > 0 then count = math.min(count, maxLines) end
+    local spacing = lineHeight(font, options)
+    local glyphHeight = (font.maxAscent or spacing) + (font.maxDescent or 0)
+    return math.max(isTitle and 28 or 24, (count - 1) * spacing + glyphHeight + 6)
+end
+
+local function measureInitialHeight(owner, options, isTitle)
+    if owner._flowLayout == nil then Layout.configure(owner) end
+    local width, anchor = options.width, options.widthAnchor
+    if width == nil then
+        local layout = owner._flowLayout
+        width = -(layout.paddingLeft + layout.paddingRight)
+        if anchor == nil then anchor = 1 end
+    end
+    if anchor == nil then anchor = width <= 0 and 1 or 0 end
+    width = math.max(1, width + owner.content.width * anchor)
+    local font = fontConfig(options.font or (isTitle and TITLE_FONT or BODY_FONT), isTitle)
+    options.height = wrappedHeight(options.text, width, font, options, isTitle, options.maxLines or 0)
+    return options.height and width or nil
+end
+
+local function bindWrapping(owner, label, options, isTitle, measuredWidth)
+    local measuredText = measuredWidth and options.text or nil
     local function refresh()
         if owner._destroyingManagedFlow then return true end
         local width = math.max(1, label.width)
         local text = label.content
         if width == measuredWidth and text == measuredText then return true end
         local font = fontConfig(label.font, isTitle)
-        local succeeded, count = pcall(
-            function()
-                return font:GetStringLineCount(text, width, false, false, false)
-            end
-        )
-        if not succeeded then return true end
+        local height = wrappedHeight(text, width, font, options, isTitle, label.maxLines)
+        if height == nil then return true end
         measuredWidth, measuredText = width, text
-        if label.maxLines > 0 then count = math.min(count, label.maxLines) end
-        local spacing = lineHeight(font, options)
-        local glyphHeight = (font.maxAscent or spacing) + (font.maxDescent or 0)
-        local height = math.max(isTitle and 28 or 24, (count - 1) * spacing + glyphHeight + 6)
         -- Cache before resizing: height and scrollbar changes can trigger ONRESIZE again.
         Layout.resize(owner, label, height)
         return true
@@ -114,6 +130,8 @@ function Text.append(owner, value, isTitle)
             options._flowWidth = width
         end
     end
+    -- Place the final initial height once; later native width changes still reflow.
+    local measuredWidth = autoHeight and measureInitialHeight(owner, options, isTitle) or nil
     options = Layout.place(owner, options, {
         height = isTitle and 28 or 24,
         fillWidth = true,
@@ -121,7 +139,7 @@ function Text.append(owner, value, isTitle)
         marginTop = isTitle and TITLE_MARGIN_TOP or 0,
     })
     local label = Layout.manage(owner, create(owner.content, options, isTitle), options)
-    if autoHeight then options._remeasure = bindWrapping(owner, label, options, isTitle) end
+    if autoHeight then options._remeasure = bindWrapping(owner, label, options, isTitle, measuredWidth) end
     return label
 end
 
