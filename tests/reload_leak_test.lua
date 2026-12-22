@@ -760,6 +760,65 @@ checked("mouse aliases and dialog parent identity", function(weak)
     exercise()
 end)
 
+checked("reused widget IDs preserve replacement properties and hooks", function(weak)
+    local function exercise()
+        local events = {}
+        local field = controlled(f.root(), weak, events, "stale-field")
+        local oldRoot = field.root
+        local dispatch = f.dispatch(oldRoot, ui.Hook.ONCONTENTCHANGED, "prettyui_control")
+        local replacement = f.replace(oldRoot)
+        replacement.clickthrough = true
+        replacement:Subscribe(ui.Hook.ONMOUSEOVER, "prettyui_tooltip", function() return "replacement" end)
+
+        Lifetime.register(replacement)
+
+        assert(replacement.clickthrough, "old tooltip cleanup must preserve replacement clickthrough")
+        assert(
+            f.fire(replacement, ui.Hook.ONMOUSEOVER, "prettyui_tooltip") == "replacement",
+            "old tooltip cleanup must preserve replacement hooks"
+        )
+        assert(field.root == nil and field.onChange == nil, "stale widget destructor must still complete")
+        assert(dispatch(oldRoot) == true and #events == 0, "stale callbacks must be inert")
+        Components.destroy(oldRoot)
+        assert(not replacement.destroyed, "late stale destruction must preserve the replacement")
+        replacement:Unsubscribe(ui.Hook.ONMOUSEOVER, "prettyui_tooltip")
+        Components.destroy(replacement)
+    end
+    exercise()
+end, "inert")
+
+checked("reused parent IDs preserve replacement children", function(weak)
+    local function exercise()
+        local events = {}
+        local root = Components.new(ui.Layer, f.root())
+        local field = controlled(root, weak, events, "stale-child")
+        local oldChild = field.root
+        local categoryID, dynamicID = oldChild.categoryID, oldChild.dynamicID
+        local dispatch = f.dispatch(oldChild, ui.Hook.ONCONTENTCHANGED, "prettyui_control")
+        local replacement = f.replace(root)
+        local child = ui.Layer.new(replacement, categoryID, dynamicID)
+        child.clickthrough = true
+        child:Subscribe(ui.Hook.ONCONTENTCHANGED, "prettyui_control", function() return "replacement" end)
+
+        Lifetime.register(replacement)
+
+        assert(not child.destroyed, "stale descendant cleanup must preserve replacement children")
+        assert(child.clickthrough, "stale descendant cleanup must preserve replacement properties")
+        assert(
+            f.fire(child, ui.Hook.ONCONTENTCHANGED, "prettyui_control") == "replacement",
+            "stale descendant cleanup must preserve replacement hooks"
+        )
+        assert(field.root == nil and field.onChange == nil, "stale descendant destructor must still complete")
+        assert(dispatch(oldChild) == true and #events == 0, "stale descendant callbacks must be inert")
+        Components.destroy(oldChild)
+        Components.destroy(root)
+        assert(not child.destroyed, "late stale destruction must preserve replacement children")
+        child:Unsubscribe(ui.Hook.ONCONTENTCHANGED, "prettyui_control")
+        Components.destroy(replacement)
+    end
+    exercise()
+end, "inert")
+
 checked("unload, reentrancy, and slot reuse", function(weak)
     local events = {}
     local function exercise()

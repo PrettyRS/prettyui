@@ -129,7 +129,7 @@ function Lifetime.scope(component)
 end
 
 function Lifetime.available(scope)
-    if not scope or scope.released then return nil end
+    if not scope or scope.released or scope.stale then return nil end
     local current = scopes[scope.key]
     if current and current ~= scope then return nil end
     local interfaces = ui and ui.Interfaces
@@ -139,7 +139,7 @@ function Lifetime.available(scope)
 end
 
 local function activate(scope, component)
-    if scope.released or scope.releasing then return false end
+    if scope.released or scope.releasing or scope.stale then return false end
     local current = scopes[scope.key]
     if current and current ~= scope then return false end
     scope.component = component
@@ -309,6 +309,17 @@ local function clearHooks(scope, native, first)
     return first
 end
 
+local function invalidate(scope)
+    local subtree = {}
+    gather(scope, subtree)
+    -- Reused IDs belong to a different native tree. Destructors still need the
+    -- old ownership records, but must never resolve or reactivate these scopes.
+    for _, child in ipairs(subtree) do
+        child.stale = true
+        clearHooks(child, nil)
+    end
+end
+
 local function forget(scope)
     scope.released, scope.releasing = true, nil
     scope.component, scope.context, scope.owners, scope.children = nil, nil, EMPTY, EMPTY
@@ -325,6 +336,7 @@ local function release(scope, destroyNative, untrack)
     if scope.released or scope.releasing then return end
     scope.releasing = true
     local first = nil
+    if not destroyNative then invalidate(scope) end
     if cleanup then first = attempt(first, cleanup, scope.component) end
     -- Consumer destructors can remove scopes; snapshot only after they drain.
     local subtree = {}
