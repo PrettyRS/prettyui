@@ -3,6 +3,7 @@ local Lifetime = require("src/core/component_lifetime")
 local clamp = require("src/core/math").clamp
 local InterfaceMouse = require("src/core/mouse")
 local Sprites = require("src/core/sprites")
+local Wheel = require("src/core/wheel")
 local WorldMap = require("src/core/world_map")
 
 local Scroll = {}
@@ -19,11 +20,11 @@ local scrollByContent = {}
 local function topRelativeTo(root, ancestor)
     local top = 0
     local current = root
-    while current ~= nil and current ~= ancestor do
+    while current ~= nil and not Components.sameComponent(current, ancestor) do
         top = top + (current.y or 0)
         current = current.parent
     end
-    if current ~= ancestor then return nil end
+    if not Components.sameComponent(current, ancestor) then return nil end
     return top
 end
 
@@ -68,12 +69,25 @@ end
 
 function Scroll.findContaining(context)
     while context do
-        local scroll = scrollByContent[context.collection]
+        local key = context.scope and context.scope.key or Lifetime.key(context.collection)
+        local scroll = key and scrollByContent[key] or nil
         if scroll then return scroll end
         context = context.parentContext
     end
     return nil
 end
+
+function Scroll.findAncestor(component)
+    local scope = component and Lifetime.scope(component) or nil
+    while scope do
+        local scroll = scrollByContent[scope.key]
+        if scroll then return scroll end
+        scope = scope.parent
+    end
+    return nil
+end
+
+if Wheel.setScrollResolver then Wheel.setScrollResolver(Scroll.findAncestor) end
 
 local function buildScroll(parent, options, self)
     options = options or {}
@@ -112,7 +126,8 @@ local function buildScroll(parent, options, self)
 
     self.parentScroll = Scroll.findContaining(options.parentContext)
     if self.parentScroll then self.parentScroll.childScrolls[self] = true end
-    scrollByContent[self.content] = self
+    self._contentKey = Lifetime.key(self.content)
+    if self._contentKey then scrollByContent[self._contentKey] = self end
 
     self.upArrow = sprite(self.root, Sprites.SCROLL_ARROW_UP)
     self.upArrow.clickthrough = self.clickthrough
@@ -528,7 +543,10 @@ end
 function Scroll:Destroy()
     WorldMap.unwatch(self)
     if self.thumbDrag then self:_StopDrag() end
-    if self.content then scrollByContent[self.content] = nil end
+    if self._contentKey and scrollByContent[self._contentKey] == self then
+        scrollByContent[self._contentKey] = nil
+    end
+    self._contentKey = nil
     if self.parentScroll then
         self.parentScroll.childScrolls[self] = nil
         self.parentScroll = nil

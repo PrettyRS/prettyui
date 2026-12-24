@@ -33,13 +33,18 @@ local function applyInputAppearance(root, options)
     root.selectionHighlightRGBA = options.selectionColour or options.selectionColor or Palette.SELECTED
 end
 
+local function resolveScroll(parent, options)
+    if options._scrollController ~= nil then return options._scrollController end
+    return Wheel.findScroll and Wheel.findScroll(parent) or nil
+end
+
 function TextField.new(parent, options)
     options = options or {}
     local self = setmetatable({}, TextField)
     self.onChange = options.onChange
     self.onSubmit = options.onSubmit
     self.disabled = options.disabled == true
-    self._scrollController = options._scrollController
+    self._scrollController = resolveScroll(parent, options)
 
     self.interfaceID = parent.interfaceID
     self.root = Components.new(ui.InputField, parent, options)
