@@ -1,4 +1,5 @@
 local List = require("src/list")
+local Lifetime = require("src/core/component_lifetime")
 local Palette = require("src/core/control_palette")
 local Tooltip = require("src/tooltip")
 local Wheel = require("src/core/wheel")
@@ -7,6 +8,7 @@ local Components = require("src/core/components")
 
 local OrderedComboBox = {}
 OrderedComboBox.__index = OrderedComboBox
+local activeCombo = nil
 
 local DEFAULT_WIDTH = 240
 local DEFAULT_HEIGHT = 30
@@ -15,6 +17,10 @@ local DEFAULT_MAX_VISIBLE_ENTRIES = 8
 local DEFAULT_TEXT_COLOUR = Palette.TEXT
 local BUTTON_WIDTH = 24
 local CONTENT_TOP_INSET = 3
+
+local function isAvailable(component)
+    return component ~= nil and Lifetime.available(Lifetime.scope(component)) ~= nil
+end
 
 local function anchorVisible(root)
     if root.visibleGlobal == false then return false end
@@ -66,6 +72,21 @@ local function findOwnerWindow(context)
     end
 end
 
+local function resolveScroll(parent, options)
+    if options._scrollController ~= nil then return options._scrollController end
+    return Wheel.findScroll and Wheel.findScroll(parent) or nil
+end
+
+local function layoutButton(self)
+    if self.searchable then
+        self.button:SetPos(-BUTTON_WIDTH, 0, 1.0, 0)
+        self.button:SetSize(BUTTON_WIDTH, 0, 0, 1.0)
+    else
+        self.button:SetPos(0, 0, 0, 0)
+        self.button:SetSize(0, 0, 1.0, 1.0)
+    end
+end
+
 local function buildHeader(self, parent, options)
     self.root = Components.new(ui.Layer, parent, options)
     Tooltip.own(self, self.root, parent)
@@ -97,13 +118,46 @@ local function buildHeader(self, parent, options)
     self.input.caretRGBA = options.caretColour or options.caretColor or Palette.CARET
     self.input.selectionHighlightRGBA = options.selectionColour or options.selectionColor or Palette.SELECTED
     self.input.containerSprite.alpha = 0
+    self.input.clickthrough = not self.searchable
 
     self.button = Components.new(ui.Layer, self.root)
-    self.button:SetPos(-BUTTON_WIDTH, 0, 1.0, 0)
-    self.button:SetSize(BUTTON_WIDTH, 0, 0, 1.0)
+    layoutButton(self)
     self.button.clickthrough = false
+    Wheel.bind(self.input, options)
+    Wheel.bind(self.button, options)
     self.input:MoveToFront()
     self.button:MoveToFront()
+end
+
+local function buildBackdrop(self, policy)
+    local backdrop = Components.new(ui.Layer, self.overlayParent, { _categoryPolicy = policy })
+    backdrop:SetPos(0, 0)
+    backdrop:SetSize(0, 0, 1.0, 1.0)
+    backdrop.clickthrough = false
+    Components.setHidden(backdrop, true)
+    Components.subscribe(backdrop, ui.Hook.ONCLICK, "prettyui_control", function()
+        self:_Close()
+        return false
+    end)
+    Components.subscribe(backdrop, ui.Hook.ONSCROLLWHEEL, "prettyui_control", function()
+        self:_Close()
+        return false
+    end)
+    return backdrop
+end
+
+local function registerOverlays(self)
+    if not self.ownerWindow then return end
+    local function isOverlayVisible()
+        return self.open and not self._clipped and anchorVisible(self.root)
+    end
+    self.ownerWindow:_RegisterOverlay(self.backdrop, isOverlayVisible, function() end)
+    self.ownerWindow:_RegisterOverlay(self.dropdown.root, isOverlayVisible, function()
+        if not self.open then return end
+        if isAvailable(self.backdrop) then self.backdrop:MoveToFront() end
+        self:_LayoutDropdown()
+        if isAvailable(self.dropdown.root) then self.dropdown.root:MoveToFront() end
+    end)
 end
 
 local function buildOrderedComboBox(parent, options, overlayParent, policy)
@@ -112,10 +166,12 @@ local function buildOrderedComboBox(parent, options, overlayParent, policy)
     self.parent = parent
     self.context = Tooltip.getContext(parent)
     self.overlayParent = overlayParent
+    self.overlayInterfaceID = overlayParent.interfaceID
     self.ownerWindow = findOwnerWindow(self.context)
     self.onChange = options.onChange
-    self._scrollController = options._scrollController
+    self._scrollController = resolveScroll(parent, options)
     self.disabled = options.disabled == true
+    self.searchable = options.searchable ~= false
     self.open = false
     self.entryHeight = options.entryHeight or DEFAULT_ENTRY_HEIGHT
     self.maxVisibleEntries = options.maxVisibleEntries
@@ -128,6 +184,7 @@ local function buildOrderedComboBox(parent, options, overlayParent, policy)
     self.interfaceID = parent.interfaceID
     buildHeader(self, parent, options)
 
+    self.backdrop = buildBackdrop(self, policy)
     self.dropdown = List.new(self.overlayParent, {
         _categoryPolicy = policy,
         width = options.width or DEFAULT_WIDTH,
@@ -197,15 +254,7 @@ local function buildOrderedComboBox(parent, options, overlayParent, policy)
     self:SetDisabled(self.disabled)
     Tooltip.bind(self, self.root, parent, options.tooltip)
 
-    if self.ownerWindow then
-        self.ownerWindow:_RegisterOverlay(
-            self.dropdown.root,
-            function() return self.open and not self._clipped and anchorVisible(self.root) end,
-            function()
-                if self.open then self:_LayoutDropdown() end
-            end
-        )
-    end
+    registerOverlays(self)
     if self._scrollController then self._scrollController:RegisterClipTarget(self) end
     return self
 end
@@ -280,17 +329,33 @@ end
 
 function OrderedComboBox:_Open(clearInput)
     if self.disabled or self._clipped or not anchorVisible(self.root) then return end
+    if activeCombo and activeCombo ~= self then activeCombo:_Close() end
     self.open = true
-    if clearInput ~= false then self:_SetInput("") end
-    self:_Filter(self.input.content)
+    activeCombo = self
+    if self.searchable then
+        if clearInput ~= false then self:_SetInput("") end
+        self:_Filter(self.input.content)
+    else
+        self:_Filter("")
+    end
+    if isAvailable(self.backdrop) then
+        Components.setHidden(self.backdrop, false)
+        self.backdrop:MoveToFront()
+    end
     Components.setHidden(self.dropdown.root, false)
     self.dropdown.root:MoveToFront()
 end
 
 function OrderedComboBox:_Close()
+    if activeCombo == self then activeCombo = nil end
     self.open = false
-    Components.setHidden(self.dropdown.root, true)
-    self:_SetInput(self.selectedLabel or "")
+    if isAvailable(self.backdrop) then Components.setHidden(self.backdrop, true) end
+    if self.dropdown and isAvailable(self.dropdown.root) then Components.setHidden(self.dropdown.root, true) end
+    if isAvailable(self.input) then self:_SetInput(self.selectedLabel or "") end
+end
+
+function OrderedComboBox:Close()
+    self:_Close()
 end
 
 function OrderedComboBox:Add(label, entryID)
@@ -373,7 +438,7 @@ function OrderedComboBox:SetDisabled(disabled)
     self.disabled = disabled == true
     self.shell.enabled = not self.disabled
     self.input.enabled = not self.disabled
-    self.input.clickthrough = self.disabled
+    self.input.clickthrough = self.disabled or not self.searchable
     self.button.enabled = not self.disabled
     self.button.clickthrough = self.disabled
     self.dropdown:SetDisabled(self.disabled)
@@ -385,14 +450,20 @@ function OrderedComboBox:SetTooltip(value)
 end
 
 function OrderedComboBox:Destroy()
+    if activeCombo == self then activeCombo = nil end
     Tooltip.releaseOwner(self)
     if self._scrollController then
         self._scrollController:UnregisterClipTarget(self)
         self._scrollController = nil
     end
     Tooltip.unbind(self)
-    if self.ownerWindow and self.dropdown and self.dropdown.root then
-        self.ownerWindow:_UnregisterOverlay(self.dropdown.root)
+    if self.ownerWindow then
+        if self.backdrop then self.ownerWindow:_UnregisterOverlay(self.backdrop) end
+        if self.dropdown and self.dropdown.root then self.ownerWindow:_UnregisterOverlay(self.dropdown.root) end
+    end
+    if self.backdrop then
+        Components.destroy(self.backdrop, self.overlayInterfaceID)
+        self.backdrop = nil
     end
     if self.dropdown then
         self.dropdown:Destroy()

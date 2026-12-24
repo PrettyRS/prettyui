@@ -119,6 +119,7 @@ local function buildWindow(parent, options)
     self.snapToEdges = options.snapToEdges ~= false
     self.locked = false
     self.overlays = {}
+    self.overlayOrder = {}
     self.rowBackgroundColours = options.rowBackgroundColours or options.rowBackgroundColors or {}
     self.rowBackgroundEdgeToEdge = options.rowBackgroundEdgeToEdge == true
     self.rowBackgrounds = {}
@@ -512,6 +513,9 @@ ContentMethods.installSingle(Window)
 Scroll.install(Window)
 
 function Window:_RegisterOverlay(component, isVisible, layout)
+    if self.overlays[component] == nil then
+        self.overlayOrder[#self.overlayOrder + 1] = component
+    end
     self.overlays[component] = {
         isVisible = isVisible,
         layout = layout,
@@ -519,13 +523,21 @@ function Window:_RegisterOverlay(component, isVisible, layout)
 end
 
 function Window:_UnregisterOverlay(component)
+    if self.overlays[component] == nil then return end
     self.overlays[component] = nil
+    for index = #self.overlayOrder, 1, -1 do
+        if self.overlayOrder[index] == component then
+            table.remove(self.overlayOrder, index)
+            break
+        end
+    end
 end
 
 function Window:_SyncOverlays(hidden)
     if self.root == nil or not Lifetime.available(Lifetime.scope(self.root)) then return end
-    for component, overlay in pairs(self.overlays) do
-        if Lifetime.available(Lifetime.scope(component)) then
+    for _, component in ipairs(self.overlayOrder) do
+        local overlay = self.overlays[component]
+        if overlay and Lifetime.available(Lifetime.scope(component)) then
             if not hidden and overlay.layout then overlay.layout() end
             Components.setHidden(component, hidden or (overlay.isVisible and not overlay.isVisible() or false))
             if not component.hidden then component:MoveToFront() end
