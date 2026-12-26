@@ -367,6 +367,34 @@ expect(fixedWindow.scrollbarVisible, false, "scrollable=false keeps a wrapper un
 window:Destroy()
 fixedWindow:Destroy()
 
+local function testWindowOverlayOrder()
+    local Components = require("src/core/components")
+    local overlayWindow = Window.new(parent, { width = 300, height = 150 })
+    local frontOrder = {}
+    local backdrop = Components.new(ui.Layer, parent)
+    local dropdown = Components.new(ui.Layer, parent)
+    backdrop.MoveToFront = function() frontOrder[#frontOrder + 1] = "backdrop" end
+    dropdown.MoveToFront = function() frontOrder[#frontOrder + 1] = "dropdown" end
+
+    overlayWindow:_RegisterOverlay(backdrop, function() return true end, function() end)
+    overlayWindow:_RegisterOverlay(dropdown, function() return true end, function() end)
+    overlayWindow:_SyncOverlays(false)
+    expect(#frontOrder, 2, "window sync raises both visible overlays")
+    expect(frontOrder[1], "backdrop", "window sync raises first registered overlay first")
+    expect(frontOrder[2], "dropdown", "window sync raises later overlay on top")
+
+    overlayWindow:_UnregisterOverlay(backdrop)
+    expect(overlayWindow.overlays[backdrop], nil, "window unregister removes overlay entry")
+    expect(overlayWindow.overlayOrder[#overlayWindow.overlayOrder], dropdown, "window unregister keeps order")
+
+    overlayWindow:Destroy()
+    expect(#overlayWindow.overlayOrder, 0, "window destroy clears overlayOrder")
+    Components.destroy(backdrop, parent.interfaceID)
+    Components.destroy(dropdown, parent.interfaceID)
+end
+
+testWindowOverlayOrder()
+
 local Panel = require("src/panel")
 local panelTargets = {}
 local fakePanel = {

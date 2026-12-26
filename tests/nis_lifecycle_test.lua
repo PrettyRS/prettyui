@@ -260,3 +260,96 @@ run("plugin-owned RibbonButton remounts and toggles one reusable NisPanel", func
     f.expect(f.events.ContentLayerReady["consumer-content"], nil, "shutdown unsubscribes native content mount")
     f.expect(replacementParent.destroyed, nil, "shutdown preserves the client-owned parent")
 end)
+
+local function renderIndex(container, target)
+    for index, child in ipairs(container.renderChildren) do
+        if child == target then return index end
+    end
+    return nil
+end
+
+local function overlayIndex(panel, target)
+    for index, component in ipairs(panel.overlayOrder) do
+        if component == target then return index end
+    end
+    return nil
+end
+
+run("overlay synchronization preserves registration order and cleans up", function(f)
+    local Components = require("src/core/components")
+    local panel = f:panel({
+        width = 300,
+        height = 180,
+        buildContent = function(owner)
+            for index = 1, 14 do
+                owner:AddText("Row " .. index)
+            end
+        end,
+    })
+    assert(panel.scrollbarVisible, "overflow rows enable scrolling for overlay sync")
+
+    local backdrop = Components.new(ui.Layer, f.parent)
+    backdrop:SetPos(0, 0)
+    backdrop:SetSize(0, 0, 1.0, 1.0)
+    backdrop.clickthrough = false
+    local dropdown = Components.new(ui.Layer, f.parent)
+    dropdown:SetPos(140, 140)
+    dropdown:SetSize(120, 80)
+    dropdown.clickthrough = false
+
+    panel:_RegisterOverlay(backdrop, function() return true end, function() end)
+    panel:_RegisterOverlay(dropdown, function() return true end, function()
+        backdrop:MoveToFront()
+        dropdown:MoveToFront()
+    end)
+
+    local function assertDropdownAboveBackdrop(stage)
+        local backdropOrder = overlayIndex(panel, backdrop)
+        local dropdownOrder = overlayIndex(panel, dropdown)
+        assert(backdropOrder and dropdownOrder and backdropOrder < dropdownOrder, stage .. " keeps overlayOrder")
+        assert(
+            renderIndex(f.parent, backdrop) < renderIndex(f.parent, dropdown),
+            stage .. " renders dropdown above backdrop"
+        )
+        f.expect(f.hitAt(f.parent, 160, 160), dropdown, stage .. " hits dropdown instead of backdrop")
+        f.expect(f.hitAt(f.parent, 10, 10), backdrop, stage .. " hits backdrop outside dropdown")
+    end
+
+    panel:_SyncOverlays(false)
+    assertDropdownAboveBackdrop("initial sync")
+
+    panel:ScrollBy(16)
+    assertDropdownAboveBackdrop("scroll sync")
+
+    panel:SetSize(340, 180)
+    assertDropdownAboveBackdrop("resize sync")
+
+    f:lock(true)
+    assertDropdownAboveBackdrop("lock sync")
+    f:lock(false)
+    assertDropdownAboveBackdrop("unlock sync")
+
+    panel:_UnregisterOverlay(backdrop)
+    f.expect(panel.overlays[backdrop], nil, "unregister removes overlay entry")
+    f.expect(overlayIndex(panel, backdrop), nil, "unregister removes overlay from overlayOrder")
+    assert(overlayIndex(panel, dropdown) ~= nil, "unregister preserves remaining overlays")
+
+    panel:Destroy()
+    f.expect(#panel.overlayOrder, 0, "destroy clears NisPanel overlayOrder")
+    assert(next(panel.overlays) == nil, "destroy clears NisPanel overlays")
+    Components.destroy(backdrop, f.parent.interfaceID)
+    Components.destroy(dropdown, f.parent.interfaceID)
+
+    local failedOverlay
+    local ok, failure = pcall(function()
+        f:panel({
+            buildContent = function(owner)
+                failedOverlay = Components.new(ui.Layer, f.parent)
+                owner:_RegisterOverlay(failedOverlay, function() return true end, function() end)
+                error("overlay build failure")
+            end,
+        })
+    end)
+    assert(not ok and failure:find("overlay build failure", 1, true), "failed builder propagates original error")
+    assert(failedOverlay and failedOverlay.destroyed, "failed builder discards registered overlay")
+end)

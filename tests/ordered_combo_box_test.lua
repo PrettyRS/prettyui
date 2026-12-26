@@ -610,4 +610,91 @@ local function testNonSearchableAndDismissal()
 end
 
 testNonSearchableAndDismissal()
+
+local function expectRegion(region, x, y, width, height, widthAnchor, heightAnchor, hidden, label)
+    expect(region.x, x, label .. " x")
+    expect(region.y, y, label .. " y")
+    expect(region.width, width, label .. " width")
+    expect(region.height, height, label .. " height")
+    expect(region.widthAnchor, widthAnchor, label .. " widthAnchor")
+    expect(region.heightAnchor, heightAnchor, label .. " heightAnchor")
+    expect(region.hidden, hidden, label .. " hidden")
+end
+
+local function testSearchableBackdropCutout()
+    local overlay = component()
+    overlay:SetSize(400, 300)
+    local container = component(overlay)
+    local searchable = RealCombo.new(container, {
+        overlayParent = overlay,
+        x = 40,
+        y = 50,
+        width = 120,
+        height = 30,
+        selectedID = 2,
+        entries = {
+            { label = "Alpha", id = 1, order = 1 },
+            { label = "Beta", id = 2, order = 2 },
+            { label = "Gamma", id = 3, order = 3 },
+        },
+    })
+    expect(searchable.searchable, true, "ordered combo defaults to searchable")
+    expect(searchable.backdrop.clickthrough, true, "searchable backdrop container is clickthrough")
+    for _, name in ipairs({ "top", "bottom", "left", "right" }) do
+        expect(searchable._backdropRegions[name].clickthrough, false, "searchable backdrop " .. name .. " blocks input")
+    end
+
+    searchable.button.hooks[ui.Hook.ONCLICK].prettyui_control()
+    expect(searchable.open, true, "arrow button opens searchable combo")
+    expect(searchable.backdrop.hidden, false, "opening searchable combo shows backdrop")
+    expectRegion(searchable._backdropRegions.top, 0, 0, 0, 50, 1.0, 0, false, "top strip")
+    expectRegion(searchable._backdropRegions.bottom, 0, 80, 0, -80, 1.0, 1.0, false, "bottom strip")
+    expectRegion(searchable._backdropRegions.left, 0, 50, 40, 30, 0, 0, false, "left strip")
+    expectRegion(searchable._backdropRegions.right, 160, 50, -160, 30, 1.0, 0, false, "right strip")
+
+    searchable.input.content = "alp"
+    searchable.input.hooks[ui.Hook.ONCONTENTCHANGED].prettyui_control(
+        searchable.input,
+        ui.InputFieldActionResult.CONTENT_CHANGE,
+        "alp"
+    )
+    expect(#searchable.dropdown.rows, 1, "typing filters searchable dropdown rows")
+
+    searchable.input.hooks[ui.Hook.ONCLICK].prettyui_control()
+    expect(searchable.open, true, "clicking input while open keeps searchable dropdown open")
+    expect(searchable.input.content, "alp", "clicking input while open preserves typed filter")
+    expect(#searchable.dropdown.rows, 1, "clicking input while open keeps filtered rows")
+
+    searchable._backdropRegions.top.hooks[ui.Hook.ONCLICK].prettyui_control()
+    expect(searchable.open, false, "clicking top backdrop strip closes searchable dropdown")
+    expect(searchable.backdrop.hidden, true, "closing searchable dropdown hides backdrop")
+    expect(searchable.input.content, "Beta", "closing searchable dropdown restores selected label")
+
+    searchable.button.hooks[ui.Hook.ONCLICK].prettyui_control()
+    searchable._backdropRegions.right.hooks[ui.Hook.ONSCROLLWHEEL].prettyui_control()
+    expect(searchable.open, false, "scrolling backdrop strip closes searchable dropdown")
+    expect(searchable.backdrop.hidden, true, "scrolling backdrop strip hides backdrop")
+
+    searchable.root:SetPos(0, 0)
+    searchable:_LayoutDropdown()
+    expect(searchable._backdropRegions.top.hidden, true, "top strip hides when header touches top edge")
+    expect(searchable._backdropRegions.left.hidden, true, "left strip hides when header touches left edge")
+    expect(searchable._backdropRegions.bottom.hidden, false, "bottom strip stays active at top-left edge")
+    expect(searchable._backdropRegions.right.hidden, false, "right strip stays active at top-left edge")
+
+    searchable.root:SetPos(280, 270)
+    searchable:_LayoutDropdown()
+    expect(searchable._backdropRegions.top.hidden, false, "top strip stays active at bottom-right edge")
+    expect(searchable._backdropRegions.left.hidden, false, "left strip stays active at bottom-right edge")
+    expect(searchable._backdropRegions.bottom.hidden, true, "bottom strip hides when header reaches bottom edge")
+    expect(searchable._backdropRegions.right.hidden, true, "right strip hides when header reaches right edge")
+
+    local backdrop, topRegion = searchable.backdrop, searchable._backdropRegions.top
+    searchable:Destroy()
+    expect(searchable._backdropRegions, nil, "destroy clears backdrop region references")
+    expect(backdrop.destroyed, true, "destroy removes searchable backdrop container")
+    expect(topRegion.destroyed, true, "destroy removes searchable backdrop regions")
+end
+
+testSearchableBackdropCutout()
 print("ordered_combo_box_test: ok")
