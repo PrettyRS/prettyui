@@ -222,6 +222,41 @@ function NisGroup.candidate(source, x, y)
     return best
 end
 
+local function acceptsNative(panel, area, x, y)
+    -- An explicit drop can replace a pending restoration to a closed window.
+    if panel._nisNative or panel._nisTopLevelHidden then return false end
+    if not sameComponent(panel.parent, area) or not visible(panel) then return false end
+    local group = panel._nisGroup
+    if group and group.active ~= panel then return false end
+    local root = panel.root
+    local header = x >= root.x
+        and x < root.x + panel:_HeaderDragWidth()
+        and y >= root.y
+        and y < root.y + panel:_HeaderHeight() + 4
+    if not header and not panel._nisTabs:Contains(x, y) then return false end
+    for _, member in ipairs(group and group.members or { panel }) do
+        if
+            not availableMember(member)
+            or member.dragState
+            or member._nisTabPress
+            or member.resize and member.resize.dragState
+        then
+            return false
+        end
+    end
+    return true
+end
+
+function NisGroup.nativeTarget(area, x, y)
+    local best
+    for panel in pairs(panels) do
+        if (not best or panel._nisOrder > best._nisOrder) and acceptsNative(panel, area, x, y) then
+            best = panel
+        end
+    end
+    return best
+end
+
 function NisGroup.preview(source, target)
     if not target and not previewTarget then return end
     if previewTarget == target and previewSource == source then return end

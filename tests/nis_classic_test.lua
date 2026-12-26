@@ -1,15 +1,79 @@
 local Fixture = require("tests/nis_fixture")
 local nativeScene = require("tests/nis_native_fixture")
 
+local function startClassicLock(f)
+    id.Component.TOPLEVEL_V2__GAME_AREA = (f.parent.interfaceID << 16) | f.parent.staticID
+    local classicLock = require("src/nis/classic_lock")
+    classicLock.start()
+    return classicLock
+end
+
 local function setMode(f, classic)
     f.classicMode.value = classic and 1 or 0
     f:emit("VarTransmit", { var = { id = id.VarPlayer.TOPLEVEL_V2_GENERAL_VARP } })
 end
 
+Fixture.run("plugin startup exposes the global Classic lock without any NisPanels", function(f)
+    f.classicMode.value = 1
+    id.Component.TOPLEVEL_V2__GAME_AREA = (f.parent.interfaceID << 16) | f.parent.staticID
+    for _, name in ipairs({ "MiniMenuReady", "MiniMenuOpened", "MiniMenuClosed", "MiniMenuEntrySelected" }) do
+        Event[name] = f.event(name)
+    end
+    package.loaded.main = nil
+    local prettyui = require("main")
+    local classicLock = require("src/nis/classic_lock")
+    local lock = assert(classicLock.button(), "startup creates a lock before any consumer UI")
+    f.expect(f.hitAt(f.parent, lock.root.x + 1, lock.root.y + 1), lock.root, "lock is clickable without panels")
+    Keyboard.IsAltDown = function() return true end
+    local window = prettyui.Window.new(f.parent, {
+        title = "Normal window",
+        resizable = true,
+        respectInterfaceLock = false,
+    })
+    local panel = prettyui.Panel.new(f.parent, { resizable = true, respectInterfaceLock = false })
+    local popout = prettyui.Panel.new(f.parent, {
+        popout = true,
+        poppedOut = true,
+        overlayParent = f.parent,
+        resizable = true,
+        respectInterfaceLock = false,
+    })
+    local function expectMovement(allowed)
+        f.expect(window.locked, not allowed, "global Classic preference controls normal window movement")
+        f.expect(window.resize.enabled, allowed, "global Classic preference controls normal window resizing")
+        f.expect(panel.dockResize.enabled, allowed, "global Classic preference controls standalone panel resizing")
+        f.expect(popout.overlayResize.enabled, allowed, "global Classic preference controls pop-out resizing")
+        f.expect(panel.altDragSurface == panel.dock, allowed, "global Classic preference controls standalone Alt drag")
+        f.expect(
+            popout.altDragSurface == popout.overlay,
+            allowed,
+            "global Classic preference controls pop-out Alt drag"
+        )
+    end
+    expectMovement(false)
+    f.fire(lock.root, ui.Hook.ONCLICK)
+    f.expect(require("src/settings").get("allowClassicMovement"), true, "click persists the global unlock")
+    expectMovement(true)
+    f.fire(lock.root, ui.Hook.ONCLICK)
+    f.expect(require("src/settings").get("allowClassicMovement"), false, "click persists the global lock")
+    expectMovement(false)
+    window:Destroy()
+    panel:Destroy()
+    popout:Destroy()
+    f:emit("Logic")
+    assert(not lock.root.hidden and lock.root.enabled, "lock remains when all consumer UI is destroyed")
+    _G.PluginShutdown()
+    f.expect(classicLock.button(), nil, "plugin shutdown destroys its global lock")
+    f:emit("Logic")
+    f.expect(classicLock.button(), nil, "shutdown stops lock recreation")
+    _G.PluginShutdown = nil
+    package.loaded.main = nil
+end)
+
 Fixture.run("Classic floating panels share one global lock below the world-map control", function(f)
     f.classicMode.value = 1
     local settings = require("src/settings")
-    local classicLock = require("src/nis/classic_lock")
+    local classicLock = startClassicLock(f)
     local geometry = { f.parent.x, f.parent.y, f.parent.width, f.parent.height }
     local a = f:panel({ x = 100, y = 100, width = 300, height = 200 })
     local b = f:panel({ x = 500, y = 100, width = 300, height = 200 })
@@ -53,6 +117,15 @@ Fixture.run("Classic floating panels share one global lock below the world-map c
     f:resize(a, "e", 40, 0)
     f.expect(a.root.width, 340, "Classic lock blocks resize gestures")
     f.expect(f.hitAt(f.parent, lock.root.x + 1, lock.root.y + 1), lock.root, "locked control remains interactive")
+    a:Hide()
+    b:Hide()
+    assert(not lock.root.hidden and lock.root.enabled, "hiding every NisPanel leaves the global lock available")
+    a:Destroy()
+    b:Destroy()
+    f:emit("Logic")
+    assert(not lock.root.hidden and lock.root.enabled, "destroying every NisPanel leaves the global lock available")
+    f.fire(lock.root, ui.Hook.ONCLICK)
+    f.expect(settings.get("allowClassicMovement"), true, "the ownerless lock still changes the global preference")
     f.expect(f.parent.x, geometry[1], "Classic panels do not shift native x")
     f.expect(f.parent.y, geometry[2], "Classic panels do not shift native y")
     f.expect(f.parent.width, geometry[3], "Classic panels do not reserve native width")
@@ -62,13 +135,80 @@ end)
 Fixture.run("Classic lock visibility applies before the first button is created", function(f)
     f.classicMode.value = 1
     local settings = require("src/settings")
-    local classicLock = require("src/nis/classic_lock")
     settings.set("showClassicLockButton", false)
-    f:panel()
-    f.expect(classicLock.button(), nil, "hidden preference avoids allocating a lock button")
+    local classicLock = startClassicLock(f)
+    f.expect(classicLock.button(), nil, "hidden preference avoids allocating a lock button without panels")
     settings.set("showClassicLockButton", true)
     local lock = assert(classicLock.button(), "showing the preference creates the lock button")
     assert(not lock.root.hidden and lock.root.enabled)
+end)
+
+Fixture.run("the global Classic lock follows UI mode and remounts after interface unload", function(f)
+    local settings = require("src/settings")
+    settings.set("allowClassicMovement", true)
+    id.Component.TOPLEVEL_V2__GAME_AREA = -1
+    local classicLock = require("src/nis/classic_lock")
+    classicLock.start()
+    setMode(f, true)
+    f.expect(classicLock.button(), nil, "startup waits for GAME_AREA without needing a panel")
+    id.Component.TOPLEVEL_V2__GAME_AREA = (f.parent.interfaceID << 16) | f.parent.staticID
+    f:emit("Logic")
+    local lock = assert(classicLock.button(), "GAME_AREA becoming available creates the lock")
+    assert(lock.disabled, "a late lock reflects the current global preference")
+    setMode(f, false)
+    assert(lock.root.hidden and not lock.root.enabled, "Modern mode hides the Classic-only control")
+    f.classicMode.value = 1
+    f:emit("Logic")
+    assert(not lock.root.hidden and lock.root.enabled, "local mode changes restore the control without a transmit")
+    local interfaceID, staticID = f.parent.interfaceID, f.parent.staticID
+    f.Interfaces.unload(interfaceID)
+    f:emit("Logic")
+    f.expect(classicLock.button(), nil, "unload releases the old button without accessing dead handles")
+    f.parent = f.component(nil, "replacement")
+    f.parent.interfaceID, f.parent.staticID = interfaceID, staticID
+    f.Interfaces.component(f.parent)
+    f.parent:SetSize(800, 200)
+    f:emit("Logic")
+    local replacement = assert(classicLock.button(), "interface remount restores the global lock")
+    f.expect(replacement.root.y, 182, "the button stays inside a shorter parent")
+    f.fire(replacement.root, ui.Hook.ONCLICK)
+    f.expect(settings.get("allowClassicMovement"), false, "the remounted lock updates the same global preference")
+    f.parent:SetSize(1000, 700)
+    f:emit("Logic")
+    f.expect(replacement.root.y, 223, "parent resizing restores the normal world-map offset")
+end)
+
+Fixture.run("the ownerless Classic lock respects world-map and native HUD suppression", function(f)
+    local scene = nativeScene(f)
+    local hud = scene.node(1477, 199, scene.area, 0, 0, 1000, 700)
+    id.Component.TOPLEVEL_V2__GAMEPLAY_HUDS = (1477 << 16) | 199
+    local unmorph = scene.node(1633, 0, nil, 0, 0, 100, 30)
+    id.Component.TRH61_UNMORPH__BUTTON_LAYER = 1633 << 16
+    unmorph.nativeShown = false
+    local focus = { configName = "WORLDMAP_FOCUS", value = -1 }
+    var.VarClient = { WORLDMAP_FOCUS = focus }
+    require("src/core/world_map").start(true)
+    f.classicMode.value = 1
+    local classicLock = startClassicLock(f)
+    local lock = assert(classicLock.button())
+    hud.nativeShown = false
+    f:emit("Logic")
+    assert(lock.root.hidden and not lock.root.enabled, "hidden native HUD suppresses the lock without panels")
+    hud.nativeShown = true
+    f:emit("Logic")
+    assert(not lock.root.hidden and lock.root.enabled, "restoring the native HUD restores the lock")
+    unmorph.nativeShown = true
+    f:emit("Logic")
+    assert(lock.root.hidden and not lock.root.enabled, "transmog suppresses the lock without panels")
+    unmorph.nativeShown = false
+    f:emit("Logic")
+    focus.value = 0
+    f:emit("VarTransmit", { var = focus, newValue = 0 })
+    assert(lock.root.hidden and not lock.root.enabled, "world-map focus immediately suspends the lock")
+    focus.value = -1
+    f:emit("VarTransmit", { var = focus, newValue = -1 })
+    f:emit("Logic")
+    assert(not lock.root.hidden and lock.root.enabled, "closing the world map restores the ownerless lock")
 end)
 
 Fixture.run("Classic drag grouping does not depend on native placement indexing", function(f)
@@ -188,7 +328,7 @@ end)
 Fixture.run("Classic header space follows the global lock", function(f)
     f.classicMode.value = 1
     local settings = require("src/settings")
-    local classicLock = require("src/nis/classic_lock")
+    local classicLock = startClassicLock(f)
     local a = f:panel({ width = 64, height = 21 })
     local b = f:panel({ x = 400, width = 64, height = 21 })
     f.expect(a:_HeaderHeight(), 0, "locked Classic panel hides its header")

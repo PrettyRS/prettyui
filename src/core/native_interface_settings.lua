@@ -25,6 +25,20 @@ function NativeInterfaceSettings.isClassicUI()
     return readValue(CLASSIC_VARBIT) == 1
 end
 
+function NativeInterfaceSettings.isTopLevelVisible(parent)
+    if parent.visibleGlobal == false then return false end
+    -- Transmogs hide native windows without hiding GAME_AREA or GAMEPLAY_HUDS.
+    local unmorphID = id.Component.TRH61_UNMORPH__BUTTON_LAYER
+    if type(unmorphID) == "number" and unmorphID >= 0 then
+        local unmorph = ui.Interfaces:GetComponent(unmorphID)
+        if unmorph and unmorph.visibleGlobal == true then return false end
+    end
+    local hudID = id.Component.TOPLEVEL_V2__GAMEPLAY_HUDS
+    if type(hudID) ~= "number" then return true end
+    local hud = ui.Interfaces:GetComponent(hudID)
+    return hud == nil or hud.interfaceID ~= parent.interfaceID or hud.visibleGlobal ~= false
+end
+
 -- Resolved once at load in case the ids change between game updates. An id the client
 -- does not know leaves its setting unwatchable: components then keep their own behaviour.
 local function readID(name)

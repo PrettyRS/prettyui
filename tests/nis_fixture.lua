@@ -2,6 +2,8 @@
 local Fixture = {}
 
 function Fixture.new()
+    local oldClassicLock = package.loaded["src/nis/classic_lock"]
+    if oldClassicLock then oldClassicLock.shutdown() end
     local oldNative = package.loaded["src/nis/native"]
     if oldNative then oldNative.shutdown() end
     for name in pairs(package.loaded) do
@@ -109,8 +111,12 @@ function Fixture.new()
             self.subscriptions[hook][name] = callback
         end
         function result:Unsubscribe(hook, name)
-            if self.strictNativeHooks and name == nil then
-                error("Component doesn't have an active hook of type " .. tostring(hook))
+            if self.strictNativeHooks then
+                assert(name, "expected a named hook")
+                if not next(self.subscriptions) then error("Component doesn't have any active hooks") end
+                if not self.subscriptions[hook] or not next(self.subscriptions[hook]) then
+                    error("Component doesn't have any active hook of type " .. tostring(hook))
+                end
             end
             if self.subscriptions[hook] then self.subscriptions[hook][name] = nil end
         end
@@ -422,6 +428,7 @@ function Fixture.new()
             "src/nis_panel",
             "src/nis/group",
             "src/nis/drag",
+            "src/nis/native_frame_drag",
             "src/nis/native",
             "src/nis/persistence",
         }) do
@@ -449,6 +456,7 @@ function Fixture.run(name, scenario)
         panel:Destroy()
     end
     require("src/nis/native").shutdown()
+    require("src/nis/classic_lock").shutdown()
     print("ok")
 end
 

@@ -5,10 +5,15 @@ local nativeLookup = ui.Interfaces.GetComponent
 -- Growing a normal control tree must not repeatedly probe its occupied prefix.
 do
     local parent = ui.Layer.new(fixture.root())
-    local lookups = 0
+    local lookups, interfaceLookups = 0, 0
+    local nativeInterface = ui.Interfaces.GetInterface
     ui.Interfaces.GetComponent = function(...)
         lookups = lookups + 1
         return nativeLookup(...)
+    end
+    ui.Interfaces.GetInterface = function(...)
+        interfaceLookups = interfaceLookups + 1
+        return nativeInterface(...)
     end
     local count = 64
     for index = 1, count do
@@ -16,7 +21,22 @@ do
         assert(child.categoryID == 0 and child.dynamicID == index, "native inherited IDs must be preserved")
     end
     ui.Interfaces.GetComponent = nativeLookup
-    assert(lookups <= count * 4, "inherited allocation rescans occupied native IDs")
+    ui.Interfaces.GetInterface = nativeInterface
+    assert(lookups == count + 1, "validate the shared parent once and probe each candidate freshly")
+    assert(interfaceLookups == count, "check interface liveness once per construction")
+    Components.destroy(parent)
+end
+
+-- Replacing the lookup must invalidate parent validation even on a reused handle.
+do
+    local parent = ui.Layer.new(fixture.root(), 7, 230)
+    Components.new(ui.Text, parent)
+    local sibling = ui.Text.new(parent, 7, 232)
+    ui.Interfaces.GetComponent = function() return nil end
+    local child = Components.new(ui.Text, parent)
+    ui.Interfaces.GetComponent = nativeLookup
+    assert(child.dynamicID == 233, "an unresolved lookup must fall back to live iteration")
+    assert(not sibling.destroyed, "fallback validation must preserve occupied IDs")
     Components.destroy(parent)
 end
 
