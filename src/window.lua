@@ -629,6 +629,7 @@ function Window:Destroy()
         self.titleDrag = nil
     end
     self.overlays = {}
+    self.overlayOrder = {}
     self.onClose = nil
     self.onPositionChange = nil
     if problem ~= nil then error(problem, 0) end

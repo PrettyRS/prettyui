@@ -133,16 +133,31 @@ local function buildBackdrop(self, policy)
     local backdrop = Components.new(ui.Layer, self.overlayParent, { _categoryPolicy = policy })
     backdrop:SetPos(0, 0)
     backdrop:SetSize(0, 0, 1.0, 1.0)
-    backdrop.clickthrough = false
     Components.setHidden(backdrop, true)
-    Components.subscribe(backdrop, ui.Hook.ONCLICK, "prettyui_control", function()
-        self:_Close()
-        return false
-    end)
-    Components.subscribe(backdrop, ui.Hook.ONSCROLLWHEEL, "prettyui_control", function()
-        self:_Close()
-        return false
-    end)
+
+    local function bindDismiss(target)
+        target.clickthrough = false
+        Components.subscribe(target, ui.Hook.ONCLICK, "prettyui_control", function()
+            self:_Close()
+            return false
+        end)
+        Components.subscribe(target, ui.Hook.ONSCROLLWHEEL, "prettyui_control", function()
+            self:_Close()
+            return false
+        end)
+    end
+
+    if self.searchable then
+        backdrop.clickthrough = true
+        self._backdropRegions = {}
+        for _, name in ipairs({ "top", "bottom", "left", "right" }) do
+            local region = Components.new(ui.Layer, backdrop)
+            bindDismiss(region)
+            self._backdropRegions[name] = region
+        end
+    else
+        bindDismiss(backdrop)
+    end
     return backdrop
 end
 
@@ -206,7 +221,7 @@ local function buildOrderedComboBox(parent, options, overlayParent, policy)
     Components.setHidden(self.dropdown.root, true)
 
     Components.subscribe(self.input, ui.Hook.ONCLICK, "prettyui_control", function()
-        if not self.disabled then self:_Open() end
+        if not self.disabled and not self.open then self:_Open() end
         return false
     end)
     Components.subscribe(self.button, ui.Hook.ONCLICK, "prettyui_control", function()
@@ -284,6 +299,42 @@ function OrderedComboBox:_SetInput(value)
     self.input.content = content
 end
 
+local function setRegion(region, x, y, width, height, widthAnchor, heightAnchor, hidden)
+    if not isAvailable(region) then return end
+    region:SetPos(x, y)
+    region:SetSize(width, height, widthAnchor, heightAnchor)
+    Components.setHidden(region, hidden)
+end
+
+function OrderedComboBox:_LayoutBackdrop(x, y, width, height)
+    local regions = self._backdropRegions
+    if not regions or not isAvailable(self.backdrop) then return end
+    local parentWidth = self.overlayParent and (self.overlayParent.width or 0) or 0
+    local parentHeight = self.overlayParent and (self.overlayParent.height or 0) or 0
+    local left, top = math.max(0, x), math.max(0, y)
+    local right, bottom = math.max(left, x + width), math.max(top, y + height)
+    if parentWidth > 0 then
+        left, right = math.min(left, parentWidth), math.min(right, parentWidth)
+    end
+    if parentHeight > 0 then
+        top, bottom = math.min(top, parentHeight), math.min(bottom, parentHeight)
+    end
+    local cutHeight = bottom - top
+    setRegion(regions.top, 0, 0, 0, top, 1.0, 0, top <= 0)
+    setRegion(regions.bottom, 0, bottom, 0, -bottom, 1.0, 1.0, parentHeight > 0 and bottom >= parentHeight)
+    setRegion(regions.left, 0, top, left, cutHeight, 0, 0, left <= 0 or cutHeight <= 0)
+    setRegion(
+        regions.right,
+        right,
+        top,
+        -right,
+        cutHeight,
+        1.0,
+        0,
+        cutHeight <= 0 or (parentWidth > 0 and right >= parentWidth)
+    )
+end
+
 function OrderedComboBox:_LayoutDropdown()
     local x, y = self.root.x or 0, self.root.y or 0
     if self.context and self.context.active then
@@ -302,6 +353,7 @@ function OrderedComboBox:_LayoutDropdown()
     if parentHeight > 0 and dropdownY + height > parentHeight and y >= height then
         dropdownY = y - height
     end
+    self:_LayoutBackdrop(x, y, width, rootHeight)
     self.dropdown.root:SetPos(x, dropdownY)
     self.dropdown:SetSize(width, height)
 end
@@ -465,6 +517,7 @@ function OrderedComboBox:Destroy()
         Components.destroy(self.backdrop, self.overlayInterfaceID)
         self.backdrop = nil
     end
+    self._backdropRegions = nil
     if self.dropdown then
         self.dropdown:Destroy()
         self.dropdown = nil
