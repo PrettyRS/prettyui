@@ -15,11 +15,13 @@ local function component(parent, categoryID, dynamicID)
         width = 0,
         height = 0,
     }
-    function result:SetPos(x, y)
+    function result:SetPos(x, y, xAnchor, yAnchor)
         self.x, self.y = x, y
+        self.xAnchor, self.yAnchor = xAnchor or 0, yAnchor or 0
     end
-    function result:SetSize(width, height)
+    function result:SetSize(width, height, widthAnchor, heightAnchor)
         self.width, self.height = width, height
+        self.widthAnchor, self.heightAnchor = widthAnchor or 0, heightAnchor or 0
     end
     function result.Setup() end
     function result:SetScrollSize(width, height)
@@ -145,7 +147,12 @@ package.loaded["src/core/control_palette"] = {
     CARET = 3,
     SELECTED = 4,
 }
-package.loaded["src/core/wheel"] = { bind = function() end }
+local wheelBound = {}
+package.loaded["src/core/wheel"] = {
+    bind = function(target)
+        wheelBound[#wheelBound + 1] = target
+    end,
+}
 local contexts = setmetatable({}, { __mode = "k" })
 package.loaded["src/tooltip"] = {
     getContext = function(parent) return contexts[parent] end,
@@ -463,4 +470,73 @@ expect(
     "late dropdown preserves the original error"
 )
 expect(partialRoot.destroyed, true, "dual batch removes the partial combo shell")
+
+local function hasWheelTarget(target)
+    for _, bound in ipairs(wheelBound) do
+        if bound == target then return true end
+    end
+    return false
+end
+
+local function testNonSearchableAndDismissal()
+    local overlay = component()
+    local container = component(overlay)
+    wheelBound = {}
+    local first = RealCombo.new(container, {
+        overlayParent = overlay,
+        searchable = false,
+        selectedID = 2,
+        entries = {
+            { label = "Alpha", id = 1, order = 1 },
+            { label = "Beta", id = 2, order = 2 },
+            { label = "Gamma", id = 3, order = 3 },
+        },
+    })
+    expect(first.input.clickthrough, true, "non-searchable combo input is clickthrough")
+    expect(first.button.x, 0, "non-searchable combo button starts at left edge")
+    expect(first.button.widthAnchor, 1.0, "non-searchable combo button spans full width")
+    expect(hasWheelTarget(first.root), true, "combo root forwards scroll wheel")
+    expect(hasWheelTarget(first.input), true, "combo input forwards scroll wheel")
+    expect(hasWheelTarget(first.button), true, "combo button forwards scroll wheel")
+
+    first.button.hooks[ui.Hook.ONCLICK].prettyui_control()
+    expect(first.open, true, "clicking non-searchable combo opens dropdown")
+    expect(first.input.content, "Beta", "opening non-searchable combo keeps selected label")
+    expect(#first.dropdown.rows, 3, "opening non-searchable combo shows all entries")
+    expect(first.backdrop.hidden, false, "opening combo reveals click-outside backdrop")
+
+    first.backdrop.hooks[ui.Hook.ONCLICK].prettyui_control()
+    expect(first.open, false, "clicking outside closes combo dropdown")
+    expect(first.backdrop.hidden, true, "clicking outside hides backdrop")
+
+    first.button.hooks[ui.Hook.ONCLICK].prettyui_control()
+    first.backdrop.hooks[ui.Hook.ONSCROLLWHEEL].prettyui_control()
+    expect(first.open, false, "scrolling outside closes combo dropdown")
+    expect(first.backdrop.hidden, true, "scrolling outside hides backdrop")
+
+    local second = RealCombo.new(container, {
+        overlayParent = overlay,
+        searchable = false,
+        entries = { { label = "One", id = 1, order = 1 }, { label = "Two", id = 2, order = 2 } },
+    })
+    first.button.hooks[ui.Hook.ONCLICK].prettyui_control()
+    second.button.hooks[ui.Hook.ONCLICK].prettyui_control()
+    expect(first.open, false, "opening a second combo closes the first")
+    expect(first.backdrop.hidden, true, "first combo backdrop hides when second opens")
+    expect(second.open, true, "second combo stays open")
+
+    second:Close()
+    expect(second.open, false, "public Close() dismisses open dropdown")
+    expect(second.backdrop.hidden, true, "public Close() hides backdrop")
+
+    first:SetDisabled(true)
+    first:SetDisabled(false)
+    expect(first.input.clickthrough, true, "re-enabling non-searchable combo keeps input clickthrough")
+    expect(first.button.clickthrough, false, "re-enabling non-searchable combo restores button")
+
+    first:Destroy()
+    second:Destroy()
+end
+
+testNonSearchableAndDismissal()
 print("ordered_combo_box_test: ok")
