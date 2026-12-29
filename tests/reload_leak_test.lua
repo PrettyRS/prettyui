@@ -140,7 +140,7 @@ checked("individual controls and title hover", function(weak)
             entries = { { label = "Second", id = 2, order = 2 }, { label = "First", id = 1, order = 1 } },
             onChange = payload(weak, events, "ordered-combo"),
         })
-        call(ordered.button, ui.Hook.ONCLICK)
+        call(ordered.shell, ui.Hook.ONCLICK)
         ordered:Select(2, true)
         ordered:Destroy()
 
