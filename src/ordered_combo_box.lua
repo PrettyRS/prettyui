@@ -77,16 +77,6 @@ local function resolveScroll(parent, options)
     return Wheel.findScroll and Wheel.findScroll(parent) or nil
 end
 
-local function layoutButton(self)
-    if self.searchable then
-        self.button:SetPos(-BUTTON_WIDTH, 0, 1.0, 0)
-        self.button:SetSize(BUTTON_WIDTH, 0, 0, 1.0)
-    else
-        self.button:SetPos(0, 0, 0, 0)
-        self.button:SetSize(0, 0, 1.0, 1.0)
-    end
-end
-
 local function buildHeader(self, parent, options)
     self.root = Components.new(ui.Layer, parent, options)
     Tooltip.own(self, self.root, parent)
@@ -103,7 +93,7 @@ local function buildHeader(self, parent, options)
     self.shell = Components.new(ui.ComboField, self.root)
     self.shell.stylesheetID = options.stylesheetID or id.StyleSheet.COMBO_DEFAULT
     self.shell:SetSize(0, 0, 1.0, 1.0)
-    self.shell.clickthrough = true
+    self.shell.clickthrough = false
 
     self.input = Components.new(ui.InputField, self.root)
     self.input.stylesheetID = options.inputStylesheetID or id.StyleSheet.INPUT_DEFAULT
@@ -120,13 +110,9 @@ local function buildHeader(self, parent, options)
     self.input.containerSprite.alpha = 0
     self.input.clickthrough = not self.searchable
 
-    self.button = Components.new(ui.Layer, self.root)
-    layoutButton(self)
-    self.button.clickthrough = false
+    Wheel.bind(self.shell, options)
     Wheel.bind(self.input, options)
-    Wheel.bind(self.button, options)
     self.input:MoveToFront()
-    self.button:MoveToFront()
 end
 
 local function buildBackdrop(self, policy)
@@ -224,7 +210,7 @@ local function buildOrderedComboBox(parent, options, overlayParent, policy)
         if not self.disabled and not self.open then self:_Open() end
         return false
     end)
-    Components.subscribe(self.button, ui.Hook.ONCLICK, "prettyui_control", function()
+    Components.subscribe(self.shell, ui.Hook.ONCLICK, "prettyui_control", function()
         if self.disabled then return false end
         if self.open then
             self:_Close()
@@ -249,7 +235,7 @@ local function buildOrderedComboBox(parent, options, overlayParent, policy)
             return false
         end
         if reason == ui.InputFieldActionResult.SUBMIT_ON_FOCUS_LOSS then
-            if not self.dropdown.root.isMouseOver and not self.button.isMouseOver then
+            if not self.dropdown.root.isMouseOver and not self.shell.isMouseOver then
                 self:_Close()
             end
             return false
@@ -523,10 +509,9 @@ end
 function OrderedComboBox:SetDisabled(disabled)
     self.disabled = disabled == true
     self.shell.enabled = not self.disabled
+    self.shell.clickthrough = self.disabled
     self.input.enabled = not self.disabled
     self.input.clickthrough = self.disabled or not self.searchable
-    self.button.enabled = not self.disabled
-    self.button.clickthrough = self.disabled
     self.dropdown:SetDisabled(self.disabled)
     if self.disabled then self:_Close() end
 end

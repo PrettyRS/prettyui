@@ -549,15 +549,15 @@ local function testNonSearchableAndDismissal()
             { label = "Gamma", id = 3, order = 3 },
         },
     })
+    expect(first.shell.clickthrough, false, "combo shell receives hover and click when enabled")
     expect(first.input.clickthrough, true, "non-searchable combo input is clickthrough")
-    expect(first.button.x, 0, "non-searchable combo button starts at left edge")
-    expect(first.button.widthAnchor, 1.0, "non-searchable combo button spans full width")
     expect(hasWheelTarget(first.root), true, "combo root forwards scroll wheel")
+    expect(hasWheelTarget(first.shell), true, "combo shell forwards scroll wheel")
     expect(hasWheelTarget(first.input), true, "combo input forwards scroll wheel")
-    expect(hasWheelTarget(first.button), true, "combo button forwards scroll wheel")
 
-    first.button.hooks[ui.Hook.ONCLICK].prettyui_control()
+    first.shell.hooks[ui.Hook.ONCLICK].prettyui_control()
     expect(first.open, true, "clicking non-searchable combo opens dropdown")
+    expect(first.input.clickthrough, true, "opening non-searchable combo keeps input clickthrough")
     expect(first.input.content, "Beta", "opening non-searchable combo keeps selected label")
     expect(#first.dropdown.rows, 3, "opening non-searchable combo shows all entries")
     expect(first.backdrop.hidden, false, "opening combo reveals click-outside backdrop")
@@ -566,7 +566,7 @@ local function testNonSearchableAndDismissal()
     expect(first.open, false, "clicking outside closes combo dropdown")
     expect(first.backdrop.hidden, true, "clicking outside hides backdrop")
 
-    first.button.hooks[ui.Hook.ONCLICK].prettyui_control()
+    first.shell.hooks[ui.Hook.ONCLICK].prettyui_control()
     first.backdrop.hooks[ui.Hook.ONSCROLLWHEEL].prettyui_control()
     expect(first.open, false, "scrolling outside closes combo dropdown")
     expect(first.backdrop.hidden, true, "scrolling outside hides backdrop")
@@ -576,8 +576,8 @@ local function testNonSearchableAndDismissal()
         searchable = false,
         entries = { { label = "One", id = 1, order = 1 }, { label = "Two", id = 2, order = 2 } },
     })
-    first.button.hooks[ui.Hook.ONCLICK].prettyui_control()
-    second.button.hooks[ui.Hook.ONCLICK].prettyui_control()
+    first.shell.hooks[ui.Hook.ONCLICK].prettyui_control()
+    second.shell.hooks[ui.Hook.ONCLICK].prettyui_control()
     expect(first.open, false, "opening a second combo closes the first")
     expect(first.backdrop.hidden, true, "first combo backdrop hides when second opens")
     expect(second.open, true, "second combo stays open")
@@ -587,12 +587,26 @@ local function testNonSearchableAndDismissal()
     expect(second.backdrop.hidden, true, "public Close() hides backdrop")
 
     first:SetDisabled(true)
+    expect(first.shell.clickthrough, true, "disabling combo makes shell clickthrough")
     first:SetDisabled(false)
+    expect(first.shell.clickthrough, false, "re-enabling combo restores shell interaction")
     expect(first.input.clickthrough, true, "re-enabling non-searchable combo keeps input clickthrough")
-    expect(first.button.clickthrough, false, "re-enabling non-searchable combo restores button")
+
+    local searchable = RealCombo.new(container, {
+        overlayParent = overlay,
+        searchable = true,
+        entries = { { label = "One", id = 1, order = 1 }, { label = "Two", id = 2, order = 2 } },
+    })
+    expect(searchable.shell.clickthrough, false, "searchable combo shell receives native hover and click")
+    expect(searchable.input.clickthrough, false, "searchable combo input accepts first-click focus")
+    searchable.shell.hooks[ui.Hook.ONCLICK].prettyui_control()
+    expect(searchable.open, true, "clicking searchable combo shell opens dropdown")
+    searchable:Close()
+    expect(searchable.input.clickthrough, false, "closing searchable combo keeps input interactive")
 
     first:Destroy()
     second:Destroy()
+    searchable:Destroy()
 end
 
 testNonSearchableAndDismissal()
