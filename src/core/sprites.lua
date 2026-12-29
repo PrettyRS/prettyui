@@ -308,7 +308,7 @@ Sprites.CHECKBOX_BUTTON = {
     empty = id.Sprite.RS3_BTN_CHECKBOX_SMALL_0,
     emptyHovered = id.Sprite.RS3_BTN_CHECKBOX_SMALL_1,
     selected = id.Sprite.RS3_BTN_CHECKBOX_SMALL_2,
-    selectedHovered = id.Sprite.RS3_BTN_CHECKBOX_SMALL_2,
+    selectedHovered = id.Sprite.RS3_BTN_CHECKBOX_SMALL_3,
 }
 
 Sprites.SPRITE_BUTTONS = {

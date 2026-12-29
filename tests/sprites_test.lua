@@ -21,5 +21,7 @@ expect(Sprites.SCROLL_TRACK_BOTTOM, "SCROLLBAR_DRAGGER_V2_3", "scrollbar track b
 expect(Sprites.SCROLL_THUMB_TOP, "SCROLLBAR_DRAGGER_V2_0", "scrollbar thumb uses V2 top")
 expect(Sprites.SCROLL_THUMB_CENTRE, "SCROLLBAR_DRAGGER_V2_1", "scrollbar thumb uses V2 centre")
 expect(Sprites.SCROLL_THUMB_BOTTOM, "SCROLLBAR_DRAGGER_V2_2", "scrollbar thumb uses V2 bottom")
+expect(Sprites.CHECKBOX_BUTTON.selected, "RS3_BTN_CHECKBOX_SMALL_2", "checkbox selected uses sprite 2")
+expect(Sprites.CHECKBOX_BUTTON.selectedHovered, "RS3_BTN_CHECKBOX_SMALL_3", "checkbox selectedHovered uses sprite 3")
 
 print("sprites_test: ok")
