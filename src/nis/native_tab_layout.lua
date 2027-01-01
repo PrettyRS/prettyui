@@ -191,6 +191,25 @@ function NativeTabLayout.move(record, offset)
     return moved
 end
 
+-- Adopt projected settled baselines when an incoming native preview commits:
+-- transient mid-drag peer coordinates (e.g. a peer painted at 66 instead of 88)
+-- must not remain as restoration baselines or break settled row capture.
+function NativeTabLayout.rebase(tabs, records)
+    local key = identity(tabs)
+    local saved = key and tracked[key]
+    if not saved or type(records) ~= "table" then return end
+    for _, record in ipairs(records) do
+        local correction = record.correction
+        local entry = correction and correction ~= 0 and saved.records[record.key]
+        if entry and matches(record.component, entry.original, entry.offset) then
+            entry.original = copy(entry.original)
+            entry.original[1] = entry.original[1] + correction
+            entry.offset = entry.offset - correction
+            record.correction = 0
+        end
+    end
+end
+
 -- A confirmed client-owned same-ID row rebuild has no safe old handle to
 -- restore: the same key may now identify the dragged source. Drop only our
 -- displacement bookkeeping and capture fresh baselines on the new row.

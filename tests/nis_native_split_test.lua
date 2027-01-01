@@ -471,13 +471,13 @@ local function checkFivePaintedTabs(f, scene, host)
     f.expect(complete, 5, "all five backgrounds paint during the held drag")
 end
 
-local function paintHeld(f, scene, host, slot, x, iconX)
+local function paintHeld(f, scene, host, slot, x, iconX, checkAll)
     host.backgrounds[slot]:SetPos(x, 0)
     local icon = host.tabs.children[2 * slot]
     icon:SetPos(iconX or x + 10, 2)
     host.frame:MoveToFront()
     f:emit("Draw")
-    checkFivePaintedTabs(f, scene, host)
+    if checkAll ~= false then checkFivePaintedTabs(f, scene, host) end
     f.expect(host.backgrounds[slot].x, x, "preview must not move the captured tab away from the pointer")
     f.expect(icon.x, iconX or x + 10, "preview must not move the native drag icon")
 end
@@ -491,15 +491,21 @@ local function hoverOver(f, scene, returning, staying, keepHeld)
     local buffer = f.component(backdrop, "sprite")
     buffer.spriteID = id.Sprite.RS3_CHILD_TAB_BUFFER_TILE
     buffer:SetSize(backdrop.width, 24)
-    -- The native preview is now in front, but the resident frame and its row
-    -- still exist behind it. The selected tab follows the pointer, not a slot.
-    for _, ghostX in ipairs({ 151, 58, 151, 151 }) do
+    -- Peers stay at discrete slots around the hovered gap instead of trailing
+    -- the dragged tab pixel-by-pixel, then reconcile cleanly at the next gap.
+    for _, ghostX in ipairs({ 168, 84, 44, 0, 168 }) do
         paintHeld(f, scene, returning, 3, ghostX)
     end
+    paintHeld(f, scene, returning, 3, 58, nil, false)
+    f.expect(returning.backgrounds[1].x, 0, "left native peer stays at slot 0")
+    f.expect(returning.backgrounds[2].x, 168, "right native peer stays locked to its discrete slot without trailing")
+    paintHeld(f, scene, returning, 3, 151, nil, false)
+    f.expect(returning.backgrounds[2].x, 124, "right native peer reconciles to 124 once the drag passes its midpoint")
     returning.backgrounds[2]:SetPos(0, 0) -- peer is repainted beneath the first tab
-    paintHeld(f, scene, returning, 3, 151, 107) -- icon still at last frame's position
+    paintHeld(f, scene, returning, 3, 168, 107, false) -- icon still at last frame's position
+    f.expect(returning.backgrounds[2].x, 124, "repainted peer restores to its discrete slot")
     returning:rebuild({ 9002, 9001, 9003 }, 1)
-    paintHeld(f, scene, returning, 1, 151)
+    paintHeld(f, scene, returning, 1, 168)
     f.expect(returning.backgrounds[2].x, 0, "resident tabs keep their order as the provisional insertion changes")
     f.expect(#f:saved("redock").native.frames, 2, "hover does not save a provisional native frame")
     if keepHeld then return end
@@ -1078,3 +1084,219 @@ for index, mode in ipairs({ "reflow", "strip", "quick", "release", "preview" }) 
         Fixture.rect(scene.ranged.frame, 500, 100, 379, 357)
     end)
 end
+
+Fixture.run("trailing DockTo and dragged tabs stay disjoint after native lift and return", function(f)
+    local scene = nativeScene(f)
+    local staying, returning, hidden = scene.notes, scene.ranged, scene.magic
+    hidden.frame:SetPos(staying.frame.x, staying.frame.y)
+    for index, host in ipairs({ staying, returning, hidden }) do
+        host:rebuild({ 9001, 9002, 9003 }, index)
+    end
+    local first = f:panel({ id = "trail-dock", tabIcon = 9004, x = 40, y = 480 })
+    assert(first:DockTo(staying.frame))
+    local second = f:panel({ id = "trail-drag", tabIcon = 9005, x = 340, y = 480 })
+    f:begin(second)
+    f:move(second, 700, 128)
+    f:release(second)
+    checkOwnTab(f, scene, staying, first, 132)
+    checkOwnTab(f, scene, staying, second, 172)
+
+    nativeHook(staying.backgrounds[2], ui.Hook.ONCLICK)
+    staying.frame.nativeShown, returning.frame.nativeShown = false, true
+    cycle(f)
+    nativeHook(returning.backgrounds[2], ui.Hook.ONCLICK)
+    nativeHook(returning.backgrounds[2], ui.Hook.ONDRAG)
+    returning.frame:SetPos(200, 20)
+    returning:rebuild({ 9002 }, 1)
+    returning.tabs.visible = false
+    staying.frame.nativeShown = true
+    staying:rebuild({ 9001, 9003 }, 1)
+    hidden:rebuild({ 9001, 9003 }, 2)
+    cycle(f)
+    checkOwnTab(f, scene, staying, first, 88)
+    checkOwnTab(f, scene, staying, second, 128)
+    f.expect(first._nisNative.beforeNative, 2, "DockTo tab updates beforeNative on split")
+    f.expect(second._nisNative.beforeNative, 2, "dragged tab updates beforeNative on split")
+
+    returning.frame:SetPos(staying.frame.x, staying.frame.y)
+    returning.tabs.visible = true
+    returning.frame.nativeShown, staying.frame.nativeShown = true, false
+    returning:rebuild({ 9001, 9003, 9002 }, 3)
+    staying:rebuild({ 9001, 9003, 9002 }, 1)
+    hidden:rebuild({ 9001, 9003, 9002 }, 2)
+    cycle(f)
+    checkOwnTab(f, scene, returning, first, 88)
+    checkOwnTab(f, scene, returning, second, 128)
+    f.expect(returning.backgrounds[3].x, 168, "returning native tab sits cleanly after both own tabs")
+    checkFivePaintedTabs(f, scene, returning)
+end)
+
+Fixture.run("legacy nil beforeNative before an explicit slot repairs without gap or overlap", function(f)
+    local scene = nativeScene(f)
+    local staying, returning, hidden = scene.notes, scene.ranged, scene.magic
+    hidden.frame:SetPos(staying.frame.x, staying.frame.y)
+    for index, host in ipairs({ staying, returning, hidden }) do
+        host:rebuild({ 9001, 9002, 9003 }, index)
+    end
+    local first = f:panel({ id = "legacy-nil", tabIcon = 9004, x = 40, y = 480 })
+    assert(first:DockTo(staying.frame))
+    local second = f:panel({ id = "legacy-int", tabIcon = 9005, x = 340, y = 480 })
+    assert(second:DockTo(staying.frame))
+    -- Simulate pre-fix state where an earlier member kept beforeNative = nil
+    -- while a later member decremented to 2 before the third native tab returned.
+    first._nisNative.beforeNative = nil
+    second._nisNative.beforeNative = 2
+    cycle(f)
+    checkOwnTab(f, scene, staying, second, 88)
+    f.expect(staying.backgrounds[3].x, 128, "third native tab sits between the two own tabs")
+    checkOwnTab(f, scene, staying, first, 172)
+    checkFivePaintedTabs(f, scene, staying)
+end)
+
+Fixture.run("settling a native preview rebases transient mid-drag peer coordinates instead of detaching", function(f)
+    local scene = nativeScene(f)
+    local staying, returning, hidden = scene.notes, scene.ranged, scene.magic
+    hidden.frame:SetPos(staying.frame.x, staying.frame.y)
+    for index, host in ipairs({ staying, returning, hidden }) do
+        host:rebuild({ 9001, 9002, 9003 }, index)
+    end
+    local panel = f:panel({ id = "rebase-a", tabIcon = 9004, x = 40, y = 480 })
+    assert(panel:DockTo(staying.frame))
+    local second = f:panel({ id = "rebase-b", tabIcon = 9005, x = 340, y = 480 })
+    assert(second:DockTo(staying.frame))
+
+    -- Lift 9002 out of the 3-native-tab dock.
+    nativeHook(staying.backgrounds[2], ui.Hook.ONCLICK)
+    staying.frame.nativeShown, returning.frame.nativeShown = false, true
+    cycle(f)
+    nativeHook(returning.backgrounds[2], ui.Hook.ONCLICK)
+    nativeHook(returning.backgrounds[2], ui.Hook.ONDRAG)
+    returning.frame:SetPos(200, 20)
+    returning:rebuild({ 9002 }, 1)
+    returning.tabs.visible = false
+    staying.frame.nativeShown = true
+    staying:rebuild({ 9001, 9003 }, 1)
+    hidden:rebuild({ 9001, 9003 }, 2)
+    cycle(f)
+
+    -- Hover 9002 back over slot 2 while the client paints peer 9003 at a
+    -- transient mid-drag x (66 instead of 88, overlapping slot 2 at 44..88).
+    returning.frame:SetPos(staying.frame.x, staying.frame.y)
+    returning.tabs.visible = true
+    returning:rebuild({ 9001, 9002, 9003 }, 2)
+    returning.backgrounds[3]:SetPos(66, 0)
+    returning.tabs.children[6]:SetPos(76, 2)
+    returning.backgrounds[2]:SetPos(60, 0)
+    returning.tabs.children[4]:SetPos(70, 2)
+    returning.frame:MoveToFront()
+    cycle(f)
+
+    -- Drop 9002 at its settled slot 2 (44) while the resident peers hide.
+    staying.frame.nativeShown, hidden.frame.nativeShown = false, false
+    returning.backgrounds[2]:SetPos(44, 0)
+    returning.tabs.children[4]:SetPos(54, 2)
+    cycle(f)
+    assert(panel._nisNative and second._nisNative, "settling must not detach nested panels")
+    f.expect(returning.backgrounds[1].x, 0, "first native tab stays at 0")
+    f.expect(returning.backgrounds[2].x, 44, "dropped native tab settles at 44")
+    f.expect(returning.backgrounds[3].x, 88, "peer rebases to 88 instead of reverting to 66")
+    checkOwnTab(f, scene, returning, panel, 132)
+    checkOwnTab(f, scene, returning, second, 172)
+    checkFivePaintedTabs(f, scene, returning)
+    panel:Undock()
+    second:Undock()
+    f.expect(returning.backgrounds[3].x, 88, "undocking restores peer to 88, not transient 66")
+end)
+
+Fixture.run("dropping a native tab between two NisPanel tabs commits between them", function(f)
+    local scene = nativeScene(f)
+    local staying, returning, hidden = scene.notes, scene.ranged, scene.magic
+    hidden.frame:SetPos(staying.frame.x, staying.frame.y)
+    for index, host in ipairs({ staying, returning, hidden }) do
+        host:rebuild({ 9001, 9002, 9003 }, index)
+    end
+    local panel = f:panel({ id = "between-a", tabIcon = 9004, x = 40, y = 480 })
+    f:begin(panel)
+    f:move(panel, 560, 128)
+    f:release(panel)
+    local second = f:panel({ id = "between-b", tabIcon = 9005, x = 340, y = 480 })
+    f:begin(second)
+    f:move(second, 640, 128)
+    f:release(second)
+
+    nativeHook(staying.backgrounds[2], ui.Hook.ONCLICK)
+    staying.frame.nativeShown, returning.frame.nativeShown = false, true
+    cycle(f)
+    nativeHook(returning.backgrounds[2], ui.Hook.ONCLICK)
+    nativeHook(returning.backgrounds[2], ui.Hook.ONDRAG)
+    returning.frame:SetPos(200, 20)
+    returning:rebuild({ 9002 }, 1)
+    returning.tabs.visible = false
+    staying.frame.nativeShown = true
+    staying:rebuild({ 9001, 9003 }, 1)
+    hidden:rebuild({ 9001, 9003 }, 2)
+    cycle(f)
+
+    -- Hover 9002 between panel (44..84) and second (84..124), then release.
+    returning.frame:SetPos(staying.frame.x, staying.frame.y)
+    returning.tabs.visible = true
+    returning:rebuild({ 9001, 9002, 9003 }, 2)
+    paintHeld(f, scene, returning, 2, 84)
+
+    staying.frame.nativeShown, hidden.frame.nativeShown = false, false
+    returning:rebuild({ 9001, 9002, 9003 }, 2)
+    cycle(f)
+    f.expect(returning.backgrounds[1].x, 0, "first native tab at 0")
+    checkOwnTab(f, scene, returning, panel, 44)
+    f.expect(returning.backgrounds[2].x, 84, "dropped native tab commits between the two NisPanel tabs")
+    checkOwnTab(f, scene, returning, second, 128)
+    f.expect(returning.backgrounds[3].x, 168, "trailing native tab at 168")
+    f.expect(panel._nisNative.beforeNative, 1, "left NisPanel tab stays before dropped native tab")
+    f.expect(second._nisNative.beforeNative, 2, "right NisPanel tab moves after dropped native tab")
+    checkFivePaintedTabs(f, scene, returning)
+end)
+
+Fixture.run("dropping a native tab between NisPanel tabs still splits them when RS3 appends it", function(f)
+    local scene = nativeScene(f)
+    local staying, returning, hidden = scene.notes, scene.ranged, scene.magic
+    hidden.frame:SetPos(staying.frame.x, staying.frame.y)
+    for index, host in ipairs({ staying, returning, hidden }) do
+        host:rebuild({ 9001, 9002, 9003 }, index)
+    end
+    local panel = f:panel({ id = "append-a", tabIcon = 9004, x = 40, y = 480 })
+    assert(panel:DockTo(staying.frame))
+    local second = f:panel({ id = "append-b", tabIcon = 9005, x = 340, y = 480 })
+    assert(second:DockTo(staying.frame))
+
+    nativeHook(staying.backgrounds[2], ui.Hook.ONCLICK)
+    staying.frame.nativeShown, returning.frame.nativeShown = false, true
+    cycle(f)
+    nativeHook(returning.backgrounds[2], ui.Hook.ONCLICK)
+    nativeHook(returning.backgrounds[2], ui.Hook.ONDRAG)
+    returning.frame:SetPos(200, 20)
+    returning:rebuild({ 9002 }, 1)
+    returning.tabs.visible = false
+    staying.frame.nativeShown = true
+    staying:rebuild({ 9001, 9003 }, 1)
+    hidden:rebuild({ 9001, 9003 }, 2)
+    cycle(f)
+
+    -- Both NisPanels sit at the end (88..128, 128..168). Hover 9002 between
+    -- them at 128 and release; RS3 commits {9001, 9003, 9002} (slot 3).
+    returning.frame:SetPos(staying.frame.x, staying.frame.y)
+    returning.tabs.visible = true
+    returning:rebuild({ 9001, 9003, 9002 }, 3)
+    paintHeld(f, scene, returning, 3, 128)
+
+    staying.frame.nativeShown, hidden.frame.nativeShown = false, false
+    returning:rebuild({ 9001, 9003, 9002 }, 3)
+    cycle(f)
+    f.expect(returning.backgrounds[1].x, 0, "first native tab at 0")
+    f.expect(returning.backgrounds[2].x, 44, "second native tab at 44")
+    checkOwnTab(f, scene, returning, panel, 88)
+    f.expect(returning.backgrounds[3].x, 128, "dropped native tab sits between the two trailing NisPanel tabs")
+    checkOwnTab(f, scene, returning, second, 172)
+    f.expect(panel._nisNative.beforeNative, 2, "left NisPanel tab stays before dropped native tab")
+    f.expect(second._nisNative.beforeNative, 3, "right NisPanel tab moves after dropped native tab")
+    checkFivePaintedTabs(f, scene, returning)
+end)

@@ -327,6 +327,33 @@ function View.new(Host, actions)
         return math.min(group.bindings[panel].beforeNative or nativeCount(host), nativeCount(host))
     end
 
+    -- ownX and incomingSlots assume group.members is non-decreasing in
+    -- beforeNative; repair any legacy or split-induced inversion stably.
+    local function normalizeMembers(group, host)
+        local members = group.members
+        if #members < 2 then return end
+        local previous = beforeNative(group, members[1], host)
+        local inverted = false
+        for index = 2, #members do
+            local current = beforeNative(group, members[index], host)
+            if current < previous then
+                inverted = true
+                break
+            end
+            previous = current
+        end
+        if not inverted then return end
+        local order = {}
+        for index, panel in ipairs(members) do
+            order[panel] = index
+        end
+        table.sort(members, function(a, b)
+            local first, second = beforeNative(group, a, host), beforeNative(group, b, host)
+            if first ~= second then return first < second end
+            return order[a] < order[b]
+        end)
+    end
+
     local function nativeOffset(group, host, nativeIndex, excluded)
         local offset = 0
         for _, panel in ipairs(group.members) do
@@ -419,48 +446,53 @@ function View.new(Host, actions)
         return x + (delta > 0 and 1 or -1) * math.ceil(math.abs(delta) * 0.4)
     end
 
-    -- The client's captured tab follows the pointer, not the slot that it
-    -- will occupy on release. Pack peers around its actual footprint, without
-    -- moving that component or changing the saved insertion points.
-    local function clearGhost(x, width, left, right)
-        if x < right and x + width > left then return right end
-        return x
+    local function incomingGap(ordered, sourceX)
+        local cursor = 0
+        for index, item in ipairs(ordered) do
+            if sourceX < cursor + item.width / 2 then return index end
+            cursor = cursor + item.width
+        end
+        return #ordered + 1
     end
 
+    -- Open one discrete slot at the gap the dragged native tab occupies so
+    -- peers stay locked to discrete slots instead of trailing the pointer.
     local function incomingSlots(group, host)
         if group.incomingPreview ~= host.key or not host.previewSource then return nil end
-        local source = host.backgrounds[host.previewSource].component
-        local left, right = source.x, source.x + source.width
-        -- A native repaint can move the icon and badge one draw after their
-        -- background. Reserve those visible pixels without touching capture.
-        for _, record in ipairs(host.nativeLayout) do
-            local child = record.component
-            if record.nativeSlot == host.previewSource and child.visible and not child.hidden then
-                left, right = math.min(left, child.x), math.max(right, child.x + child.width)
-            end
-        end
+        local k = host.previewSource
+        local source = host.backgrounds[k].component
+        local ghostWidth = source.width
         local slots = host.previewSlots or { native = {}, own = {} }
         host.previewSlots = slots
-        local x, member, peers = 0, 1, #host.backgrounds - 1
+        local ordered, member, peers = {}, 1, #host.backgrounds - 1
         for before = 0, peers do
             while member <= #group.members do
-                local binding = group.bindings[group.members[member]]
+                local panel = group.members[member]
+                local binding = group.bindings[panel]
                 if math.min(binding.beforeNative or peers, peers) ~= before then break end
-                x = clearGhost(x, WIDTH, left, right)
-                slots.own[member] = x
-                x, member = x + WIDTH, member + 1
+                ordered[#ordered + 1] = { own = member, panel = panel, width = WIDTH }
+                member = member + 1
             end
             local index = before + 1
-            if index >= host.previewSource then index = index + 1 end
+            if index >= k then index = index + 1 end
             local bg = host.backgrounds[index]
-            if bg then
-                local width = bg.component.width
-                x = clearGhost(x, width, left, right)
-                slots.native[index] = x - bg.layout.x
-                x = x + width
-            end
+            if bg then ordered[#ordered + 1] = { native = index, bg = bg, width = bg.component.width } end
         end
-        slots.used = math.max(x, right)
+        local gapIndex = incomingGap(ordered, source.x)
+        local x, afterGap = 0, {}
+        for index, item in ipairs(ordered) do
+            if index == gapIndex then x = x + ghostWidth end
+            if item.own then
+                slots.own[item.own] = x
+                if index >= gapIndex then afterGap[item.panel] = true end
+            else
+                slots.native[item.native] = x - item.bg.layout.x
+            end
+            x = x + item.width
+        end
+        if gapIndex > #ordered then x = x + ghostWidth end
+        slots.used = math.max(x, source.x + ghostWidth)
+        group.previewAfter = afterGap
         return slots
     end
 
@@ -768,12 +800,14 @@ function View.new(Host, actions)
     local function align(group)
         local current = Host.selectedFrame(group)
         if not current then error("native group has no unique visible frame") end
-        local slots = incomingSlots(group, group.hosts[current])
+        local host = group.hosts[current]
+        normalizeMembers(group, host)
+        local slots = incomingSlots(group, host)
         local scroll = scrollPosition(group, current, slots)
         -- Keep the visible copy as the reference for a partial native repaint.
         group.current = current
-        for i, host in ipairs(group.hosts) do
-            if not alignHost(group, host, i, current, scroll, slots) then
+        for i, copy in ipairs(group.hosts) do
+            if not alignHost(group, copy, i, current, scroll, slots) then
                 -- Reconcile the repainted row on the next pass. Keep every
                 -- member bound while its client-owned positions are in flux.
                 return suspend(group)
@@ -786,7 +820,6 @@ function View.new(Host, actions)
                 if panel ~= group.active or panel._nisHidden then panel:_SyncContent(false) end
             end
         end
-        local host = group.hosts[current]
         for _, panel in ipairs(group.members) do
             alignPanel(group, host, current, panel)
         end

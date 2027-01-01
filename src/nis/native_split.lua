@@ -184,11 +184,15 @@ function Split.anchor(group, found)
 end
 
 function Split.settle(group, anchor, removed, press)
+    local count = #press.backgrounds
     for _, panel in ipairs(group.members) do
         local binding = group.bindings[panel]
         local before = binding.beforeNative
         if press.before then before = press.before[panel] end
-        if removed and before and before >= press.index then before = before - 1 end
+        if removed then
+            before = math.min(before or count, count)
+            if before >= press.index then before = before - 1 end
+        end
         binding.beforeNative = before
     end
     -- Hidden copies can rebuild later than the visible survivor. Keep their

@@ -714,6 +714,11 @@ local function dock(panel, target, savedFree, insertion, tracing)
             for index, member in ipairs(members) do
                 insertMember(group, member, index, insertion)
             end
+        elseif not restoring then
+            local trailing = host.grouped and #host.backgrounds or 1
+            for _, member in ipairs(members) do
+                group.bindings[member].beforeNative = trailing
+            end
         end
         stage = "runtime-start"
         Runtime.start()

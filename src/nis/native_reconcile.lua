@@ -529,20 +529,27 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         return true
     end
 
+    local function replaceFound(found, anchor)
+        for index, host in ipairs(found) do
+            if host.key == anchor.key then
+                found[index] = anchor
+                return
+            end
+        end
+    end
+
     local function updatePreview(group, preferred, anchor, found)
         if previewSettled(group, anchor, found) then
-            group.incomingPreview = nil
-            anchor = capture(anchor.spec, group.area, true)
-            if not anchor then error("settled native preview has no coherent row") end
-            for index, host in ipairs(found) do
-                if host.key == anchor.key then
-                    found[index] = anchor
-                    break
-                end
+            TabLayout.rebase(anchor.tabs, anchor.nativeLayout)
+            local settled = capture(anchor.spec, group.area, true)
+            if settled then
+                group.incomingPreview = nil
+                anchor = settled
+                replaceFound(found, anchor)
             end
         end
         if not anchor.previewIncoming then
-            group.incomingPreview, group.previewBase, group.previewPeers = nil, nil, nil
+            group.incomingPreview, group.previewBase, group.previewPeers, group.previewAfter = nil, nil, nil, nil
             return anchor
         end
         if not group.incomingPreview then
@@ -840,7 +847,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         return group.hookID < peer.hookID
     end
 
-    local function absorb(group, peer)
+    local function absorb(group, peer, anchor)
         -- Tab handlers close over their original group. Rebuild them with
         -- the new row while keeping each plugin's standalone bounds intact.
         if not peer.grouped then releaseStandaloneInset(peer, peer.hosts[peer.current]) end
@@ -849,14 +856,54 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
                 destroyTab(tab)
             end
         end
+        local trailing = anchor.grouped and #anchor.backgrounds or 1
         for _, panel in ipairs(peer.members) do
             local binding = peer.bindings[panel]
-            binding.group, binding.tabs, binding.beforeNative = group, {}, nil
+            binding.group, binding.tabs, binding.beforeNative = group, {}, trailing
             group.members[#group.members + 1] = panel
             group.bindings[panel] = binding
         end
         peer.members, peer.bindings = {}, {}
         actions.finishGroup(peer)
+    end
+
+    local function matchesWithout(previous, current, skip)
+        local index = 1
+        for pos, bg in ipairs(current.backgrounds) do
+            if pos ~= skip then
+                if previous.backgrounds[index].icon ~= bg.icon then return false end
+                index = index + 1
+            end
+        end
+        return index == #previous.backgrounds + 1
+    end
+
+    local function insertedNativeIndex(previous, current)
+        if not previous or not previous.grouped or not current.grouped then return nil end
+        if #current.backgrounds ~= #previous.backgrounds + 1 then return nil end
+        for pos, bg in ipairs(current.backgrounds) do
+            if Host.spriteID(bg.component) == art.tabSelected and matchesWithout(previous, current, pos) then
+                return pos
+            end
+        end
+        for pos = 1, #current.backgrounds do
+            if matchesWithout(previous, current, pos) then return pos end
+        end
+    end
+
+    local function commitIncoming(group, previous, anchor, previewAfter)
+        local inserted = insertedNativeIndex(previous, anchor)
+        if not inserted then return end
+        local peers = #previous.backgrounds
+        for _, panel in ipairs(group.members) do
+            local binding = group.bindings[panel]
+            local before = math.min(binding.beforeNative or peers, peers)
+            if previewAfter and previewAfter[panel] then
+                binding.beforeNative = math.max(before + 1, inserted)
+            else
+                binding.beforeNative = math.min(before, inserted - 1)
+            end
+        end
     end
 
     local function hostsChanged(group, hosts)
@@ -899,12 +946,15 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
             return nil, true
         end
         group.missingSince = nil
+        local previewBase, previewAfter = group.previewBase, group.previewAfter
         anchor = updatePreview(group, preferred, anchor, found)
         local hosts, peer = collectHosts(group, found, anchor)
         if not hosts then return nil end
         if peer then
             if not ownsMerge(group, peer, hosts, anchor) then return nil end
-            absorb(group, peer)
+            absorb(group, peer, anchor)
+        elseif previewBase and not anchor.previewIncoming then
+            commitIncoming(group, previewBase, anchor, previewAfter)
         end
         local membershipChanged = reconcileMembership(group, found, anchor, hosts, preferred, split)
         if not peer and not hostsChanged(group, hosts) then
