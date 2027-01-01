@@ -17,6 +17,7 @@ local Snap = require("src/core/snap")
 local NisDrag = require("src/nis/drag")
 local NisResize = require("src/nis/resize")
 local NisGroup = require("src/nis/group")
+local NisHeader = require("src/nis/header")
 local NisTabs = require("src/nis/tabs")
 local NisPersistence = require("src/nis/persistence")
 local NisNative = require("src/nis/native")
@@ -29,16 +30,12 @@ NisPanel.__index = NisPanel
 
 local BORDER = 4
 local BOTTOM_CORNER_SIZE = 22
-local HEADER_HEIGHT = 12
-local HEADER_CORNER_WIDTH = 32
-local CLOSE_SIZE = 12
-local MIN_WIDTH = HEADER_CORNER_WIDTH * 2
-local MIN_HEIGHT = HEADER_HEIGHT + BORDER * 2 + 1
+local MIN_WIDTH = NisHeader.MIN_WIDTH
+local MIN_HEIGHT = NisHeader.SLIM_HEIGHT + BORDER * 2 + 1
 local nextResizeID = 0
 local nextSubscriptionID = 0
 local DEFAULT_CATEGORY_OPTIONS = { categoryID = "auto" }
 local FRAME_PARTS = { "top", "bottom", "left", "right", "topLeft", "topRight", "bottomLeft", "bottomRight" }
-local HEADER_PARTS = { "headerLeft", "headerRight", "headerTop", "headerFill" }
 
 local function sprite(parent, spriteID)
     local part = Components.new(ui.Sprite, parent)
@@ -278,13 +275,49 @@ function NisPanel:_SyncContent(visible)
     self._buildingOverlays = nil
 end
 
+function NisPanel:_IsSlimHeader()
+    return self._classicMode or self._slimHeaders ~= false
+end
+
+function NisPanel:_IsHeaderVisible()
+    if self._nisNative then return false end
+    if not self.locked then return true end
+    if self._classicMode then return false end
+    return not self._hideTitleOnLock
+end
+
+function NisPanel:_IsGhostHeader()
+    return self.locked and self:_IsHeaderVisible()
+end
+
 function NisPanel:_HeaderHeight()
-    if self._nisNative or self.locked then return 0 end
-    return HEADER_HEIGHT
+    return NisHeader.height(self)
 end
 
 function NisPanel:_HeaderDragWidth()
-    return math.max(0, self.root.width - CLOSE_SIZE)
+    return NisHeader.dragWidth(self)
+end
+
+function NisPanel:_MinHeight()
+    return math.max(self.minHeight, self:_HeaderHeight() + BORDER * 2 + 1)
+end
+
+function NisPanel:SetTitle(title)
+    self.title = title
+    if self._nisNative then
+        NisNative.sync(self)
+        return
+    end
+    self:_SyncChrome()
+end
+
+function NisPanel:_SyncResizeLimits()
+    if not self.resize then return end
+    local minWidth, minHeight, maxWidth, maxHeight = NisGroup.limits(self)
+    self.resize.minWidth, self.resize.minHeight = minWidth, minHeight
+    self.resize.maxWidth = maxWidth or math.huge
+    self.resize.maxHeight = maxHeight and math.max(minHeight, maxHeight) or math.huge
+    self.resize:Refresh()
 end
 
 function NisPanel:_SyncDragLayer()
@@ -356,22 +389,25 @@ end
 
 function NisPanel:_SyncChrome()
     if not loaded(self) then return end
-    local headerVisible = not self._nisNative and self.root.hidden ~= true and not self.locked
-    local closeVisible = headerVisible
-    Components.setHidden(self.headerLeft, not headerVisible)
-    Components.setHidden(self.headerRight, not headerVisible)
-    Components.setHidden(self.headerTop, not headerVisible or self.root.width == MIN_WIDTH)
-    Components.setHidden(self.headerFill, not headerVisible or self.root.width == MIN_WIDTH)
-    Components.setHidden(self.closeButton, not closeVisible)
-    if headerVisible then
-        self.headerLeft:MoveToFront()
-        self.headerRight:MoveToFront()
-        self.headerTop:MoveToFront()
-        self.headerFill:MoveToFront()
-    end
-    if closeVisible then self.closeButton:MoveToFront() end
-    self.closeButton.enabled = closeVisible
+    NisHeader.sync(self)
     self:_SyncDragLayer()
+end
+
+function NisPanel:_SetHeaderStyle(slim, hideTitleOnLock)
+    slim = slim ~= false
+    hideTitleOnLock = hideTitleOnLock ~= false
+    if slim == self._slimHeaders and hideTitleOnLock == self._hideTitleOnLock then return end
+    self._slimHeaders, self._hideTitleOnLock = slim, hideTitleOnLock
+    if WorldMap.isSuspended() or not loaded(self) then return end
+    NisNative.headerStyleChanged(self)
+    self:_SyncResizeLimits()
+    self:_LayoutBody()
+    self:RefreshRowBackgrounds()
+    self:_SyncChrome()
+    self:_SyncOverlays(self.root.hidden == true)
+    if self._nisTabs and self._nisGroup and self._nisGroup.active == self then
+        self._nisTabs:Refresh(self._nisGroup.members, self)
+    end
 end
 
 function NisPanel:_SetLocked(value)
@@ -400,6 +436,7 @@ function NisPanel:_SetLocked(value)
     if modeChanged and not classicMode then NisNative.modeChanged(self, false) end
     NisNative.lockChanged(self)
     if not loaded(self) then return end
+    self:_SyncResizeLimits()
     self:_LayoutBody()
     self:RefreshRowBackgrounds()
     self:_SyncChrome()
@@ -415,6 +452,7 @@ local function rememberBodyLayout(self)
     self._bodyWidth, self._bodyHeight = self.root.width, self.root.height
     self._bodyGrouped, self._bodyNative = self._nisGroup ~= nil, self._nisNative ~= nil
     self._bodyLocked, self._bodyClassic = self.locked, self._classicMode
+    self._bodyHeaderHeight = self:_HeaderHeight()
 end
 
 function NisPanel:_LayoutBody()
@@ -469,7 +507,7 @@ function NisPanel:_LayoutBody()
     local top = header + BORDER
     local contentTop =
         math.min(top + (self._nisGroup and NisTabs.HEIGHT or 0), math.max(top, self.root.height - BORDER))
-    local showTopBorder = self.locked or self._nisGroup == nil
+    local showTopBorder = header == 0 or self._nisGroup == nil
     local bodyTop = showTopBorder and top or header
     Components.setHidden(self.surface.top, not showTopBorder)
     Components.setHidden(self.surface.topLeft, not showTopBorder)
@@ -514,10 +552,7 @@ function NisPanel:_SetBackgroundTransparency(transparency)
         for _, key in ipairs(FRAME_PARTS) do
             self.surface[key].alpha = self.transparencyScale
         end
-        for _, key in ipairs(HEADER_PARTS) do
-            self[key].alpha = self.transparencyScale
-        end
-        self.closeBacking.alpha = self.transparencyScale
+        NisHeader.setAlpha(self, self.transparencyScale)
         if self._nisTabs then self._nisTabs:SetAlpha(self.transparencyScale) end
     end
 end
@@ -537,6 +572,7 @@ function NisPanel:_ApplyRectSingle(x, y, width, height)
         or self._bodyNative ~= (self._nisNative ~= nil)
         or self._bodyLocked ~= self.locked
         or self._bodyClassic ~= self._classicMode
+        or self._bodyHeaderHeight ~= self:_HeaderHeight()
     then
         self:_LayoutBody()
         self:RefreshRowBackgrounds()
@@ -586,7 +622,7 @@ function NisPanel:SetSize(width, height)
     if self._nisNative then return end -- The native frame owns docked dimensions.
     local minWidth, minHeight, maxWidth, maxHeight = NisGroup.limits(self)
     local targetWidth = dimension(width, self.width, minWidth, maxWidth)
-    local targetHeight = dimension(height, self.height, minHeight, maxHeight)
+    local targetHeight = dimension(height, self.height, minHeight, maxHeight and math.max(minHeight, maxHeight))
     self._updatingBounds = true
     if loaded(self) then
         NisGroup.apply(self, self.root.x, self.root.y, targetWidth, targetHeight)
@@ -754,6 +790,7 @@ function NisPanel:Destroy()
     NisGroup.unregister(self)
     Snap.unregister(self)
     NativeInterfaceSettings.unwatchMovementLock(self)
+    NativeInterfaceSettings.unwatchHeaderStyle(self)
     NativeInterfaceSettings.unwatchTransparency(self)
     if self.resize then
         self.resize:Destroy()
@@ -912,14 +949,17 @@ local function buildPanel(parent, options, policy)
     local self = setmetatable({}, NisPanel)
     self.parent = parent
     self._classicMode = NativeInterfaceSettings.isClassicUI()
+    self._slimHeaders = NativeInterfaceSettings.isSlimHeaders()
+    self._hideTitleOnLock = NativeInterfaceSettings.isHideTitleOnLock()
     self.minWidth = dimension(options.minWidth, MIN_WIDTH, MIN_WIDTH)
     self.minHeight = dimension(options.minHeight, MIN_HEIGHT, MIN_HEIGHT)
     self.maxWidth = options.maxWidth and dimension(options.maxWidth, self.minWidth, self.minWidth)
     self.maxHeight = options.maxHeight and dimension(options.maxHeight, self.minHeight, self.minHeight)
     self.width = dimension(options.width, 300, self.minWidth, self.maxWidth)
     self.height = dimension(options.height, 400, self.minHeight, self.maxHeight)
+    self.title = options.title
     self.tabIcon = options.tabIcon or Sprites.NIS_PANEL.defaultIcon
-    self.tabText = options.tabText
+    self.tabText = options.tabText or options.title
     self.transparencyScale = 1
     self.locked = true
     self.respectInterfaceLock = true
@@ -990,50 +1030,7 @@ local function buildPanel(parent, options, policy)
     self.bottomHit:SetSize(0, BORDER, 1.0)
     self.bottomHit.clickthrough = false
 
-    local art = Sprites.NIS_PANEL
-    self.headerLeft = sprite(self.root, art.headerLeft)
-    self.headerLeft:SetSize(HEADER_CORNER_WIDTH, HEADER_HEIGHT)
-    self.headerRight = sprite(self.root, art.headerRight)
-    self.headerRight:SetPos(-HEADER_CORNER_WIDTH, 0, 1.0)
-    self.headerRight:SetSize(HEADER_CORNER_WIDTH, HEADER_HEIGHT)
-    self.headerTop = sprite(self.root, art.headerTop)
-    self.headerTop:SetPos(HEADER_CORNER_WIDTH, 0)
-    self.headerTop:SetSize(-MIN_WIDTH, BORDER, 1.0)
-    self.headerTop.isTiling = true
-    self.headerFill = sprite(self.root, art.headerFill)
-    self.headerFill:SetPos(HEADER_CORNER_WIDTH, BORDER)
-    self.headerFill:SetSize(-MIN_WIDTH, HEADER_HEIGHT - BORDER, 1.0)
-    self.headerFill.isTiling = true
-
-    self.closeButton = Components.new(ui.Layer, self.root)
-    self.closeButton:SetPos(-CLOSE_SIZE, 0, 1.0)
-    self.closeButton:SetSize(CLOSE_SIZE, CLOSE_SIZE)
-    self.closeButton.clickthrough = false
-    self.closeBacking = sprite(self.closeButton, art.closeBacking)
-    self.closeBacking:SetSize(CLOSE_SIZE, CLOSE_SIZE)
-    self.closeSprite = sprite(self.closeButton, art.close)
-    self.closeSprite:SetSize(CLOSE_SIZE, CLOSE_SIZE)
-    Components.subscribe(
-        self.closeButton,
-        ui.Hook.ONMOUSEOVER,
-        "prettyui_control",
-        function()
-            self.closeSprite.spriteID = art.closeOver
-        end
-    )
-    Components.subscribe(
-        self.closeButton,
-        ui.Hook.ONMOUSELEAVE,
-        "prettyui_control",
-        function()
-            self.closeSprite.spriteID = art.close
-        end
-    )
-    Components.subscribe(self.closeButton, ui.Hook.ONCLICK, "prettyui_control", function()
-        self:Close()
-        return false
-    end)
-    self.closeButton:MoveToFront()
+    NisHeader.build(self)
 
     Wheel.bind(self.root, options)
     Wheel.bind(surface.background, options)
@@ -1143,6 +1140,8 @@ local function buildPanel(parent, options, policy)
     Snap.register(self)
     NisGroup.register(self)
     NativeInterfaceSettings.watchMovementLock(self, NisPanel._SetLocked)
+    NativeInterfaceSettings.watchHeaderStyle(self, NisPanel._SetHeaderStyle)
+    self:_SyncResizeLimits()
     self._lastBounds = { self.root.x, self.root.y, self.root.width, self.root.height }
     nextResizeID = nextResizeID + 1
     self._topLevelVisibilityID = "prettyui_nis_panel_visibility_" .. nextResizeID
@@ -1160,7 +1159,10 @@ local function buildPanel(parent, options, policy)
             if self.resize then self.resize:Cancel() end
             ClassicLock.sync()
         elseif loaded(self) then
+            self._slimHeaders = NativeInterfaceSettings.isSlimHeaders()
+            self._hideTitleOnLock = NativeInterfaceSettings.isHideTitleOnLock()
             self:_SetLocked(self.locked)
+            self:_SyncResizeLimits()
             local pendingPlacement = self._nisAutoX or self._nisAutoY
             if self:_SyncTopLevelVisibility() then return end
             self:_CancelDrag()

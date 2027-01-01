@@ -98,10 +98,27 @@ Event = {
     },
 }
 local lockValue, transparencyValue = 0, 0
+local slimValue, hideTitleValue = 1, 1
 local classicValue = 0
 var = {
     VarPlayer = {
         TOPLEVEL_V2_CUSTOMIZATION_LOCK = setmetatable({}, { __index = function() return lockValue end }),
+        TOPLEVEL_V2_SLIM_MODE = setmetatable({
+            isVarBit = true,
+            baseVar = { id = 12 },
+        }, {
+            __index = function(_, key)
+                if key == "value" then return slimValue end
+            end,
+        }),
+        TOPLEVEL_V2_HIDE_TITLE_ON_LOCK = setmetatable({
+            isVarBit = true,
+            baseVar = { id = 12 },
+        }, {
+            __index = function(_, key)
+                if key == "value" then return hideTitleValue end
+            end,
+        }),
         TOPLEVEL_V2_TRANSPARENCY = setmetatable({}, { __index = function() return transparencyValue end }),
         TOPLEVEL_V2_LEGACY_INTERFACE = setmetatable({}, {
             __index = function(_, key)
@@ -176,6 +193,33 @@ NativeInterfaceSettings.unwatchLock("a")
 expect(listening(), 1, "a transparency watcher keeps listening")
 NativeInterfaceSettings.unwatchTransparency("b")
 expect(listening(), 0, "the last watcher stops listening")
+
+-- Header style varbits report current state immediately, react to base-var
+-- transmits and local Logic polling, and unsubscribe cleanly.
+local seenSlim, seenHideTitle, headerCalls = nil, nil, 0
+expect(NativeInterfaceSettings.isSlimHeaders(), true, "slim headers read live")
+expect(NativeInterfaceSettings.isHideTitleOnLock(), true, "hide title on lock reads live")
+expect(listening(), 0, "live header style reads do not subscribe")
+NativeInterfaceSettings.watchHeaderStyle("header", function(_, slim, hideTitle)
+    seenSlim, seenHideTitle, headerCalls = slim, hideTitle, headerCalls + 1
+end)
+expect(listening(), 1, "header style watcher subscribes to variable updates")
+expect(seenSlim, true, "header style reports slim mode immediately")
+expect(seenHideTitle, true, "header style reports hide title on lock immediately")
+expect(headerCalls, 1, "header style calls back once on watch")
+slimValue, hideTitleValue = 0, 0
+transmit(12)
+expect(seenSlim, false, "base var transmit updates slim mode")
+expect(seenHideTitle, false, "base var transmit updates hide title on lock")
+expect(headerCalls, 2, "simultaneous varbit changes coalesce into one callback")
+hideTitleValue = 1
+tick()
+expect(seenHideTitle, true, "local header style change updates on Logic tick")
+expect(headerCalls, 3, "Logic tick emits updated header style")
+NativeInterfaceSettings.unwatchHeaderStyle("header")
+expect(listening(), 0, "unwatching header style releases VarTransmit")
+expect(logicCallbacks.prettyui_native_interface_settings, nil, "unwatching header style releases Logic")
+slimValue, hideTitleValue = 1, 1
 lockValue, transparencyValue = 0, 0
 
 -- A window following both settings fades its background and freezes its frame. The lock

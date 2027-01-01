@@ -12,7 +12,16 @@ function Host.new(byFrame)
     local art = Sprites.NIS_PANEL
     local positions = { "x", "y", "xParentPc", "yParentPc", "xSelfPc", "ySelfPc" }
     local sizes = { "width", "height", "widthParentPc", "heightParentPc" }
-    local specKinds = { "CONTENT", "EDIT_BLOCK", "SCROLL", "TAB_BACKGROUND", "TABS_SCROLL", "TABS" }
+    local specKinds = {
+        "CONTENT",
+        "EDIT_BLOCK",
+        "SCROLL",
+        "TAB_BACKGROUND",
+        "TABS_SCROLL",
+        "TABS",
+        "BORDER",
+        "BACKGROUND",
+    }
 
     local function identity(component)
         if not component then return nil end
@@ -524,12 +533,18 @@ function Host.new(byFrame)
             if not nativeIcon then return nil end
             backgrounds, children, signature, used = {}, {}, "", WIDTH
         end
+        local border = component(spec.BORDER)
+        if border and not same(border.parent, frame) then border = nil end
+        local background = component(spec.BACKGROUND)
+        if background and not same(background.parent, frame) then background = nil end
         return {
             frame = frame,
             content = content,
             scroll = scroll,
             tabs = tabs,
             backdrop = backdrop,
+            border = border,
+            background = background,
             key = frameKey,
             owner = frame.interfaceID,
             tabControls = component(spec.TABS_SCROLL),

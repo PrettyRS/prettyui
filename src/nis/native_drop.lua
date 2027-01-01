@@ -8,8 +8,13 @@ local Feedback = require("src/core/drag_feedback")
 
 local NativeDrop = {}
 local EVENT = "prettyui_nis_native_drop"
-local HEADER_HEIGHT = 16
+local SLIM_HEADER_HEIGHT = 16
+local FULL_HEADER_HEIGHT = 36
 local RELEASE_TICKS = 4
+
+local function headerHeight()
+    return Settings.isSlimHeaders() and SLIM_HEADER_HEIGHT or FULL_HEADER_HEIGHT
+end
 
 local function editing()
     return not WorldMap.isSuspended() and not Settings.isClassicUI() and not Settings.isNativeEditingLocked()
@@ -41,6 +46,7 @@ function NativeDrop.new(Host, dock, warn)
     local Drops = {}
     local watched = setmetatable({}, { __mode = "k" })
     local listening, gesture, lastFailure, lastHeader, candidates
+    local tickHeaderHeight = SLIM_HEADER_HEIGHT
 
     local function guides(area)
         local origin, guided = Host.layoutGuides()
@@ -138,7 +144,7 @@ function NativeDrop.new(Host, dock, warn)
                 local packed = (part.interfaceID << 16) | part.staticID
                 if
                     shown == false
-                    or part.y >= HEADER_HEIGHT
+                    or part.y >= tickHeaderHeight
                     or packed == spec.CONTENT
                     or packed == spec.TABS
                     or packed == spec.SCROLL
@@ -167,7 +173,7 @@ function NativeDrop.new(Host, dock, warn)
     end
 
     local function onHeader(frame, x, y)
-        return x >= frame.x and x < frame.x + frame.width and y >= frame.y and y < frame.y + HEADER_HEIGHT
+        return x >= frame.x and x < frame.x + frame.width and y >= frame.y and y < frame.y + tickHeaderHeight
     end
 
     local function start(press, aligned)
@@ -291,14 +297,15 @@ function NativeDrop.new(Host, dock, warn)
         -- Native moves supply no PrettyUI press hook to calibrate raw mouse
         -- pixels. A translated frame and a native guide give us an independent
         -- header position in interface units when that conversion is off.
+        local height = tickHeaderHeight
         if
             guided
             and moved
             and gesture.unaligned
             and not target
-            and (y < frame.y or y >= frame.y + HEADER_HEIGHT or x < frame.x or x >= frame.x + frame.width)
+            and (y < frame.y or y >= frame.y + height or x < frame.x or x >= frame.x + frame.width)
         then
-            local left, top = frame.x + frame.width / 2, frame.y + HEADER_HEIGHT / 2
+            local left, top = frame.x + frame.width / 2, frame.y + height / 2
             target = Group.nativeTarget(area, left, top)
             if target then
                 gesture.projected = { x = x, y = y, left = left, top = top }
@@ -385,6 +392,7 @@ function NativeDrop.new(Host, dock, warn)
         local x, y = pointer.x - origin.x, pointer.y - origin.y
         local originGuide, guided = guides(area)
         if not guided then candidates = nil end
+        tickHeaderHeight = headerHeight()
         Host.indexSpecs()
         if guided and not (gesture and (gesture.guided or gesture.release or gesture.cancelled)) then
             if not beginGuided(area, x, y, originGuide) then

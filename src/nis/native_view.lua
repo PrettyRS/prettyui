@@ -9,6 +9,7 @@ local InterfaceMouse = require("src/core/mouse")
 local TabLayout = require("src/nis/native_tab_layout")
 local Overflow = require("src/nis/native_overflow")
 local Divider = require("src/nis/native_divider")
+local NativeHeader = require("src/nis/native_header")
 
 local art = Sprites.NIS_PANEL
 
@@ -83,6 +84,7 @@ function View.new(Host, actions)
         hideSeams(group)
         restoreArtwork(group)
         for _, host in ipairs(group.hosts) do
+            NativeHeader.restore(Host, group, host)
             for _, saved in ipairs(host.flags) do
                 restoreFlag(group, saved)
             end
@@ -306,6 +308,7 @@ function View.new(Host, actions)
             suspendPanel(panel, binding)
         end
         for _, host in ipairs(group.hosts) do
+            NativeHeader.restore(Host, group, host)
             if host.nativeTab and host.nativeTab.visual then
                 alignTab(host.nativeTab, host.nativeTab.x, host.nativeTab.y, false)
             end
@@ -662,6 +665,7 @@ function View.new(Host, actions)
         end
         alignDivider(group, host, hostIndex, show)
         alignSeam(group, host, scroll, show)
+        NativeHeader.align(Host, group, host, show)
         return true
     end
 

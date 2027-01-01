@@ -886,10 +886,11 @@ function NisDrag.install(NisPanel)
         if member._nisTabs:ContainsDrag(px, py) then
             member._nisTabs:SetDrag(member, px, press.gripX)
             NisGroup.reorder(member, px)
+            local gripY = math.max(6, math.floor(member:_HeaderHeight() / 2))
             local feedback = member.dragFeedback
             feedback:SetTargetRect(
                 math.floor(px - member.root.width / 2 + 0.5),
-                math.floor(py - 6 + 0.5),
+                math.floor(py - gripY + 0.5),
                 member.root.width,
                 member.root.height
             )
@@ -904,7 +905,8 @@ function NisDrag.install(NisPanel)
         NisGroup.undock(member)
         member._nisTabTransaction = press.snapshot
         Cursor.apply(capture, config.Cursor.TOPLEVEL_V2_MOVE, true)
-        member:_BeginDrag(capture, press.pressX, press.pressY, member.root.width / 2, 6, true)
+        local gripY = math.max(6, math.floor(member:_HeaderHeight() / 2))
+        member:_BeginDrag(capture, press.pressX, press.pressY, member.root.width / 2, gripY, true)
         if member.dragState then
             member.dragState.tab = press.tab
             member.dragState.pressX, member.dragState.pressY = press.pressX, press.pressY

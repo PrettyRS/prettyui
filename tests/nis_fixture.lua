@@ -280,12 +280,29 @@ function Fixture.new()
         ContentLayerReady = event("ContentLayerReady"),
     }
     local locked, transparency = true, 0
+    local slimHeaders, hideTitleOnLock = true, true
     local classicMode = { value = 0 }
     var = {
         VarPlayer = {
             TOPLEVEL_V2_LEGACY_INTERFACE = classicMode,
             TOPLEVEL_V2_CUSTOMIZATION_LOCK = setmetatable({}, {
                 __index = function() return locked and 1 or 0 end,
+            }),
+            TOPLEVEL_V2_SLIM_MODE = setmetatable({
+                isVarBit = true,
+                baseVar = { id = 12 },
+            }, {
+                __index = function(_, key)
+                    if key == "value" then return slimHeaders and 1 or 0 end
+                end,
+            }),
+            TOPLEVEL_V2_HIDE_TITLE_ON_LOCK = setmetatable({
+                isVarBit = true,
+                baseVar = { id = 12 },
+            }, {
+                __index = function(_, key)
+                    if key == "value" then return hideTitleOnLock and 1 or 0 end
+                end,
             }),
             TOPLEVEL_V2_TRANSPARENCY = setmetatable({
                 isVarBit = true,
@@ -393,6 +410,14 @@ function Fixture.new()
         locked = value
         transmit(12)
     end
+    function f.slimHeaders(_, value, localOnly)
+        slimHeaders = value
+        if not localOnly then transmit(12) end
+    end
+    function f.hideTitleOnLock(_, value, localOnly)
+        hideTitleOnLock = value
+        if not localOnly then transmit(12) end
+    end
     function f.transparency(_, value)
         transparency = value
         transmit(12)
@@ -426,9 +451,11 @@ function Fixture.new()
         if native then native.shutdown() end
         for _, name in ipairs({
             "src/nis_panel",
+            "src/nis/header",
             "src/nis/group",
             "src/nis/drag",
             "src/nis/native_frame_drag",
+            "src/nis/native_header",
             "src/nis/native",
             "src/nis/persistence",
         }) do

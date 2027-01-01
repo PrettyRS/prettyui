@@ -1,6 +1,7 @@
 -- Owns native Logic/Draw subscriptions and restoration-batch timing.
 local WorldMap = require("src/core/world_map")
 local Lifetime = require("src/core/component_lifetime")
+local NativeHeader = require("src/nis/native_header")
 
 local NativeRuntime = {}
 local IDLE_AUDIT_TICKS = 8
@@ -82,6 +83,7 @@ function NativeRuntime.new(Host, View, Sort, Reconcile, Preview, groups, pending
             local artwork = group.artwork
             if artwork and artwork.component[artwork.field] == artwork.original then return false end
         end
+        if NativeHeader.changed(Host, group, host) then return false end
         return true
     end
 

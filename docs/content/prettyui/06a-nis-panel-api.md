@@ -7,9 +7,10 @@ weight: 6
 
 ## NisPanel {#nis-panel-api}
 
-A draggable, resizable panel that follows the player's interface lock and
-background transparency settings. Both interface modes support floating panels
-and PrettyUI tab groups. Native-window docking is available only in Modern.
+A draggable, resizable panel that follows the player's interface lock,
+background transparency, slim-header, and hide-title-bars-when-locked settings.
+Both interface modes support floating panels and PrettyUI tab groups.
+Native-window docking is available only in Modern.
 
 ```lua
 -- toggleButton is a plugin-owned RibbonButton; see the complete ContentLayer example below.
@@ -77,14 +78,20 @@ construction. Pass an explicit parent for a custom mount.
 : Optional dimensions in interface units. Defaults to **300 × 400**.
 
 `minWidth`, `minHeight`, `maxWidth`, `maxHeight`
-: Limits for resizing and **SetSize**. Minimums default to **64 × 21**;
-  maximums are optional.
+: Limits for resizing and **SetSize**. Minimums default to **64 × 21** in slim
+  mode (**64 × 41** in non-slim mode); maximums are optional.
+
+`title`
+: Optional header title displayed alongside **tabIcon** in non-slim headers.
+  Defaults to **tabText**, or **"Panel"** when both are omitted.
 
 `tabIcon`
 : A loaded **Plugin.resources** image or a built-in
-  **id.Sprite** ID such as **id.Sprite.CHILD_TAB_ICON_NOTES**. This describes panel tabs only.
+  **id.Sprite** ID such as **id.Sprite.CHILD_TAB_ICON_NOTES**. Shown in panel
+  tabs and non-slim headers.
 `tabText`
-: Hover text for panel tabs. Defaults to **"Panel"**.
+: Hover text for panel tabs and fallback header title. Defaults to **title**
+  or **"Panel"**.
 
 `buildContent(panel)`
 : Builds content when the page becomes selected. Use **panel:Add…** helpers or
@@ -212,6 +219,9 @@ overlapping native windows rather than following native window occlusion.
 : Cleans up content and removes the panel without forgetting saved state. Call
   during plugin shutdown. **Hide()** and **Close()** preserve a reusable shell
   unless **destroyOnClose** is true. There is no automatic reopening button.
+
+`SetTitle(title)`
+: Updates the panel's non-slim header title. Pass nil to fall back to **tabText**.
 
 `SetToggleButton(button)`
 : Associates a live **RibbonButton**, keeps its active artwork synchronized with

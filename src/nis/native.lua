@@ -954,6 +954,14 @@ function Native.lockChanged(panel)
     if binding then syncLock(binding.group) end
 end
 
+function Native.headerStyleChanged(panel)
+    local binding = panel._nisNative
+    if not binding then return end
+    binding.group.nextAudit = nil
+    binding.group.paintPending = true
+    Native.sync(panel)
+end
+
 function Native.select(panel)
     local binding = panel and panel._nisNative
     if not binding then return false end

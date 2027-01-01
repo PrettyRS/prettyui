@@ -3,6 +3,7 @@ local Components = require("src/core/components")
 local Sprites = require("src/core/sprites")
 local TabLayout = require("src/nis/native_tab_layout")
 local Divider = require("src/nis/native_divider")
+local NativeHeader = require("src/nis/native_header")
 local Overflow = require("src/nis/native_overflow")
 local Split = require("src/nis/native_split")
 
@@ -19,6 +20,8 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
         "scroll",
         "tabs",
         "backdrop",
+        "border",
+        "background",
         "tabControls",
         "backgrounds",
         "children",
@@ -616,6 +619,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
             oldTabs[panel] = tabs
         end
         for _, host in ipairs(group.hosts) do
+            NativeHeader.destroy(Host, group, host)
             if host.overflow then oldOverflows[#oldOverflows + 1] = host.overflow end
             if not group.frames[host.key] then byFrame[host.key] = nil end
             nativeTabs[host.key] = host.nativeTab
@@ -1124,6 +1128,7 @@ function NativeReconcile.new(Host, View, Sort, byFrame, actions)
             end
         end
         for _, host in ipairs(group.hosts) do
+            attempt(function() NativeHeader.destroy(Host, group, host) end)
             if host.nativeTab then
                 attempt(function()
                     destroyTab(host.nativeTab)
