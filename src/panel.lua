@@ -17,6 +17,7 @@ local Tabs = require("src/tabs")
 local Tooltip = require("src/tooltip")
 local Wheel = require("src/core/wheel")
 local clamp = require("src/core/math").clamp
+local copyOptions = require("src/core/options").copy
 local DragFeedback = require("src/core/drag_feedback")
 local DragBounds = require("src/core/drag_bounds")
 local Resize = require("src/core/resize")
@@ -84,16 +85,6 @@ end
 
 local function clampAlpha(value)
     return clamp(tonumber(value) or 1, 0, 1)
-end
-
-local function copyOptions(value)
-    local copy = {}
-    if type(value) == "table" then
-        for key, option in pairs(value) do
-            copy[key] = option
-        end
-    end
-    return copy
 end
 
 local function createToggle(surface, panel, popoutMode)

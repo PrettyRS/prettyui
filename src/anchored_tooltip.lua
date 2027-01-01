@@ -1,6 +1,7 @@
 local Sprites = require("src/core/sprites")
 local Tooltip = require("src/tooltip")
 local clamp = require("src/core/math").clamp
+local copyOptions = require("src/core/options").copy
 local Components = require("src/core/components")
 local Lifetime = require("src/core/component_lifetime")
 
@@ -24,16 +25,6 @@ local DEFAULT_BACKGROUND_ALPHA = 0.78
 local BOTTOM_EDGE_TOP_COLOUR = 0xBFBFBFFF
 local BOTTOM_EDGE_BOTTOM_COLOUR = 0x7A8A8AFF
 local nextInstanceID = 0
-
-local function copyOptions(value)
-    local copy = {}
-    if type(value) == "table" then
-        for key, option in pairs(value) do
-            copy[key] = option
-        end
-    end
-    return copy
-end
 
 local function sprite(parent, spriteID)
     local component = Components.new(ui.Sprite, parent)

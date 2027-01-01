@@ -1,5 +1,6 @@
 local Components = require("src/core/components")
 local ContentMethods = require("src/core/content_methods")
+local copyOptions = require("src/core/options").copy
 local Cursor = require("src/core/cursor")
 local Layout = require("src/core/layout")
 local RowBackgrounds = require("src/core/row_backgrounds")
@@ -38,16 +39,6 @@ local DEFAULT_TAB_GAP = 2
 local INACTIVE_TEXT_ALPHA = 0.65
 local DISABLED_ALPHA = 0.4
 local TEXT_COLOUR = 0xF2E2BCFF
-
-local function copyOptions(options)
-    local copy = {}
-    if type(options) == "table" then
-        for key, value in pairs(options) do
-            copy[key] = value
-        end
-    end
-    return copy
-end
 
 local function normalizeTab(value, index)
     local tab

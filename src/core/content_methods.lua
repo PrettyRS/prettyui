@@ -1,5 +1,6 @@
 local Components = require("src/core/components")
 local Layout = require("src/core/layout")
+local copyTable = require("src/core/options").copy
 
 local ContentMethods = {}
 
@@ -163,16 +164,6 @@ local COMPONENTS = {
         height = 24,
     },
 }
-
-local function copyTable(value)
-    local copied = {}
-    if type(value) == "table" then
-        for key, entry in pairs(value) do
-            copied[key] = entry
-        end
-    end
-    return copied
-end
 
 local function callWithOptions(fn, receiver, args, optionsIndex, options)
     if optionsIndex == 1 then return fn(receiver, options) end

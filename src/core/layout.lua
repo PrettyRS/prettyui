@@ -1,20 +1,11 @@
 local Components = require("src/core/components")
+local copyOptions = require("src/core/options").copy
 local Layout = {}
 
 local DEFAULT_PADDING = 14
 local DEFAULT_START_Y = 12
 local DEFAULT_COLUMN_GAP = 8
 local DEFAULT_ROW_GAP = 8
-
-local function copyOptions(value)
-    local copy = {}
-    if type(value) == "table" then
-        for key, option in pairs(value) do
-            copy[key] = option
-        end
-    end
-    return copy
-end
 
 local function finalizeRow(layout)
     if layout.row == nil then return end
