@@ -818,13 +818,13 @@ local function testTallMultiEntityMenu()
         defaultParent = PrettyMiniMenu.AddSubmenu(
             native,
             "Set default click Bank chest",
-            { { label = "Default option", action = function() selected = "default" end } },
+            { { label = "Default option", action = function() end } },
             { title = "Default click for Bank chest", position = #native.entries - 1 }
         )
         shiftParent = PrettyMiniMenu.AddSubmenu(
             native,
             "Set shift + click Bank chest",
-            { { label = "Shift option", action = function() selected = "shift" end } },
+            { { label = "Shift option", action = function() end } },
             { title = "Shift click for Bank chest", position = #native.entries - 1 }
         )
     end, buildBankEntries())
@@ -878,11 +878,7 @@ local function testUncalibratedOpenPointer()
             "Early move default",
             { { label = "Early default", action = function() end } }
         )
-        PrettyMiniMenu.AddSubmenu(
-            native,
-            "Early move shift",
-            { { label = "Early shift", action = function() end } }
-        )
+        PrettyMiniMenu.AddSubmenu(native, "Early move shift", { { label = "Early shift", action = function() end } })
     end, buildBankEntries())
     local defaultIndex = assert(entryIndexOf(earlyMenu, defaultParent))
     openMenu(earlyMenu, true, 320, 40)
@@ -932,13 +928,13 @@ local function testNativeBuildLayerRows()
         defaultParent = PrettyMiniMenu.AddSubmenu(
             native,
             "Set default click Bank chest",
-            { { label = "Native default", action = function() selected = "native-default" end } },
+            { { label = "Native default", action = function() end } },
             { title = "Default click for Bank chest", position = #native.entries - 1 }
         )
         shiftParent = PrettyMiniMenu.AddSubmenu(
             native,
             "Set shift + click Bank chest",
-            { { label = "Native shift", action = function() selected = "native-shift" end } },
+            { { label = "Native shift", action = function() end } },
             { title = "Shift click for Bank chest", position = #native.entries - 1 }
         )
     end, buildBankEntries())
