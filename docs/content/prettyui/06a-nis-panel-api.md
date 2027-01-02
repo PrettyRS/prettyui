@@ -7,10 +7,8 @@ weight: 6
 
 ## NisPanel {#nis-panel-api}
 
-A draggable, resizable panel that follows the player's interface lock,
-background transparency, slim-header, and hide-title-bars-when-locked settings.
-Both interface modes support floating panels and PrettyUI tab groups.
-Native-window docking is available only in Modern.
+A draggable, resizable panel that mimicks the behavior of and interacts seamlessly with the native modern UI.
+NisPanels behave independent of the native UI if the user is in Classic UI mode.
 
 ```lua
 -- toggleButton is a plugin-owned RibbonButton; see the complete ContentLayer example below.
