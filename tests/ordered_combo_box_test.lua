@@ -15,11 +15,13 @@ local function component(parent, categoryID, dynamicID)
         width = 0,
         height = 0,
     }
-    function result:SetPos(x, y)
+    function result:SetPos(x, y, xAnchor, yAnchor)
         self.x, self.y = x, y
+        self.xAnchor, self.yAnchor = xAnchor or 0, yAnchor or 0
     end
-    function result:SetSize(width, height)
+    function result:SetSize(width, height, widthAnchor, heightAnchor)
         self.width, self.height = width, height
+        self.widthAnchor, self.heightAnchor = widthAnchor or 0, heightAnchor or 0
     end
     function result.Setup() end
     function result:SetScrollSize(width, height)
@@ -145,7 +147,12 @@ package.loaded["src/core/control_palette"] = {
     CARET = 3,
     SELECTED = 4,
 }
-package.loaded["src/core/wheel"] = { bind = function() end }
+local wheelBound = {}
+package.loaded["src/core/wheel"] = {
+    bind = function(target)
+        wheelBound[#wheelBound + 1] = target
+    end,
+}
 local contexts = setmetatable({}, { __mode = "k" })
 package.loaded["src/tooltip"] = {
     getContext = function(parent) return contexts[parent] end,
@@ -302,6 +309,63 @@ nestedCombo:_Open()
 expect(nestedCombo.open, true, "restored ancestor permits normal dropdown interaction")
 nestedCombo:Destroy()
 expect(#nestedScroll.clipTargets, 0, "nested target unregisters on destruction")
+
+-- Check the selected word hides when clipped
+local function expectWordAppearance(input, expected, message)
+    expect(input.text.rgba, expected.textRGBA, message .. " (text colour)")
+    expect(input.text.isShadowed, expected.isShadowed, message .. " (text shadow)")
+    expect(input.emptyTextRGBA, expected.emptyTextRGBA, message .. " (placeholder colour)")
+    expect(input.caretRGBA, expected.caretRGBA, message .. " (caret colour)")
+    expect(input.errorCaretRGBA, expected.errorCaretRGBA, message .. " (error caret colour)")
+    expect(input.selectionHighlightRGBA, expected.selectionHighlightRGBA, message .. " (selection colour)")
+end
+local hiddenWord = {
+    textRGBA = 0,
+    isShadowed = false,
+    emptyTextRGBA = 0,
+    caretRGBA = 0,
+    errorCaretRGBA = 0,
+    selectionHighlightRGBA = 0,
+}
+local customWord = {
+    textRGBA = 0x12345680,
+    isShadowed = true,
+    emptyTextRGBA = 0x23456760,
+    caretRGBA = 0x34567840,
+    errorCaretRGBA = 0x56789A80,
+    selectionHighlightRGBA = 0x45678920,
+}
+local function wordCombo(y)
+    local result = OrderedComboBox.new(outerContent, {
+        y = y,
+        height = 30,
+        _scrollController = outerScroll,
+        colour = customWord.textRGBA,
+        placeholderColour = customWord.emptyTextRGBA,
+        caretColour = customWord.caretRGBA,
+        selectionColour = customWord.selectionHighlightRGBA,
+        entries = { { label = "Auto", id = 1, order = 1 }, { label = "Off", id = 2, order = 2 } },
+    })
+    result.input.errorCaretRGBA = customWord.errorCaretRGBA
+    return result
+end
+
+local clippedWord = wordCombo(50)
+expectWordAppearance(clippedWord.input, customWord, "word shows normally before clipping")
+
+clippedWord.root:SetPos(0, 51)
+outerScroll:_RefreshClipTargets()
+expectWordAppearance(clippedWord.input, hiddenWord, "word is hidden when clipped")
+expect(clippedWord.input.content, "Auto", "word is still selected while hidden")
+
+outerScroll:_RefreshClipTargets()
+expectWordAppearance(clippedWord.input, hiddenWord, "word stays hidden when clipped again")
+
+clippedWord.root:SetPos(0, 50)
+outerScroll:_RefreshClipTargets()
+expectWordAppearance(clippedWord.input, customWord, "word returns to its original colours when unclipped")
+
+clippedWord:Destroy()
 
 local ownerWindow = { root = viewRoot, overlays = {} }
 function ownerWindow:_RegisterOverlay(root, isVisible, layout)
@@ -463,4 +527,174 @@ expect(
     "late dropdown preserves the original error"
 )
 expect(partialRoot.destroyed, true, "dual batch removes the partial combo shell")
+
+local function hasWheelTarget(target)
+    for _, bound in ipairs(wheelBound) do
+        if bound == target then return true end
+    end
+    return false
+end
+
+local function testNonSearchableAndDismissal()
+    local overlay = component()
+    local container = component(overlay)
+    wheelBound = {}
+    local first = RealCombo.new(container, {
+        overlayParent = overlay,
+        searchable = false,
+        selectedID = 2,
+        entries = {
+            { label = "Alpha", id = 1, order = 1 },
+            { label = "Beta", id = 2, order = 2 },
+            { label = "Gamma", id = 3, order = 3 },
+        },
+    })
+    expect(first.shell.clickthrough, false, "combo shell receives hover and click when enabled")
+    expect(first.input.clickthrough, true, "non-searchable combo input is clickthrough")
+    expect(hasWheelTarget(first.root), true, "combo root forwards scroll wheel")
+    expect(hasWheelTarget(first.shell), true, "combo shell forwards scroll wheel")
+    expect(hasWheelTarget(first.input), true, "combo input forwards scroll wheel")
+
+    first.shell.hooks[ui.Hook.ONCLICK].prettyui_control()
+    expect(first.open, true, "clicking non-searchable combo opens dropdown")
+    expect(first.input.clickthrough, true, "opening non-searchable combo keeps input clickthrough")
+    expect(first.input.content, "Beta", "opening non-searchable combo keeps selected label")
+    expect(#first.dropdown.rows, 3, "opening non-searchable combo shows all entries")
+    expect(first.backdrop.hidden, false, "opening combo reveals click-outside backdrop")
+
+    first.backdrop.hooks[ui.Hook.ONCLICK].prettyui_control()
+    expect(first.open, false, "clicking outside closes combo dropdown")
+    expect(first.backdrop.hidden, true, "clicking outside hides backdrop")
+
+    first.shell.hooks[ui.Hook.ONCLICK].prettyui_control()
+    first.backdrop.hooks[ui.Hook.ONSCROLLWHEEL].prettyui_control()
+    expect(first.open, false, "scrolling outside closes combo dropdown")
+    expect(first.backdrop.hidden, true, "scrolling outside hides backdrop")
+
+    local second = RealCombo.new(container, {
+        overlayParent = overlay,
+        searchable = false,
+        entries = { { label = "One", id = 1, order = 1 }, { label = "Two", id = 2, order = 2 } },
+    })
+    first.shell.hooks[ui.Hook.ONCLICK].prettyui_control()
+    second.shell.hooks[ui.Hook.ONCLICK].prettyui_control()
+    expect(first.open, false, "opening a second combo closes the first")
+    expect(first.backdrop.hidden, true, "first combo backdrop hides when second opens")
+    expect(second.open, true, "second combo stays open")
+
+    second:Close()
+    expect(second.open, false, "public Close() dismisses open dropdown")
+    expect(second.backdrop.hidden, true, "public Close() hides backdrop")
+
+    first:SetDisabled(true)
+    expect(first.shell.clickthrough, true, "disabling combo makes shell clickthrough")
+    first:SetDisabled(false)
+    expect(first.shell.clickthrough, false, "re-enabling combo restores shell interaction")
+    expect(first.input.clickthrough, true, "re-enabling non-searchable combo keeps input clickthrough")
+
+    local searchable = RealCombo.new(container, {
+        overlayParent = overlay,
+        searchable = true,
+        entries = { { label = "One", id = 1, order = 1 }, { label = "Two", id = 2, order = 2 } },
+    })
+    expect(searchable.shell.clickthrough, false, "searchable combo shell receives native hover and click")
+    expect(searchable.input.clickthrough, false, "searchable combo input accepts first-click focus")
+    searchable.shell.hooks[ui.Hook.ONCLICK].prettyui_control()
+    expect(searchable.open, true, "clicking searchable combo shell opens dropdown")
+    searchable:Close()
+    expect(searchable.input.clickthrough, false, "closing searchable combo keeps input interactive")
+
+    first:Destroy()
+    second:Destroy()
+    searchable:Destroy()
+end
+
+testNonSearchableAndDismissal()
+
+local function expectRegion(region, x, y, width, height, widthAnchor, heightAnchor, hidden, label)
+    expect(region.x, x, label .. " x")
+    expect(region.y, y, label .. " y")
+    expect(region.width, width, label .. " width")
+    expect(region.height, height, label .. " height")
+    expect(region.widthAnchor, widthAnchor, label .. " widthAnchor")
+    expect(region.heightAnchor, heightAnchor, label .. " heightAnchor")
+    expect(region.hidden, hidden, label .. " hidden")
+end
+
+local function testSearchableBackdropCutout()
+    local overlay = component()
+    overlay:SetSize(400, 300)
+    local container = component(overlay)
+    local searchable = RealCombo.new(container, {
+        overlayParent = overlay,
+        x = 40,
+        y = 50,
+        width = 120,
+        height = 30,
+        selectedID = 2,
+        entries = {
+            { label = "Alpha", id = 1, order = 1 },
+            { label = "Beta", id = 2, order = 2 },
+            { label = "Gamma", id = 3, order = 3 },
+        },
+    })
+    expect(searchable.searchable, true, "ordered combo defaults to searchable")
+    expect(searchable.backdrop.clickthrough, true, "searchable backdrop container is clickthrough")
+    for _, name in ipairs({ "top", "bottom", "left", "right" }) do
+        expect(searchable._backdropRegions[name].clickthrough, false, "searchable backdrop " .. name .. " blocks input")
+    end
+
+    searchable.shell.hooks[ui.Hook.ONCLICK].prettyui_control()
+    expect(searchable.open, true, "combo shell opens searchable combo")
+    expect(searchable.backdrop.hidden, false, "opening searchable combo shows backdrop")
+    expectRegion(searchable._backdropRegions.top, 0, 0, 0, 50, 1.0, 0, false, "top strip")
+    expectRegion(searchable._backdropRegions.bottom, 0, 80, 0, -80, 1.0, 1.0, false, "bottom strip")
+    expectRegion(searchable._backdropRegions.left, 0, 50, 40, 30, 0, 0, false, "left strip")
+    expectRegion(searchable._backdropRegions.right, 160, 50, -160, 30, 1.0, 0, false, "right strip")
+
+    searchable.input.content = "alp"
+    searchable.input.hooks[ui.Hook.ONCONTENTCHANGED].prettyui_control(
+        searchable.input,
+        ui.InputFieldActionResult.CONTENT_CHANGE,
+        "alp"
+    )
+    expect(#searchable.dropdown.rows, 1, "typing filters searchable dropdown rows")
+
+    searchable.input.hooks[ui.Hook.ONCLICK].prettyui_control()
+    expect(searchable.open, true, "clicking input while open keeps searchable dropdown open")
+    expect(searchable.input.content, "alp", "clicking input while open preserves typed filter")
+    expect(#searchable.dropdown.rows, 1, "clicking input while open keeps filtered rows")
+
+    searchable._backdropRegions.top.hooks[ui.Hook.ONCLICK].prettyui_control()
+    expect(searchable.open, false, "clicking top backdrop strip closes searchable dropdown")
+    expect(searchable.backdrop.hidden, true, "closing searchable dropdown hides backdrop")
+    expect(searchable.input.content, "Beta", "closing searchable dropdown restores selected label")
+
+    searchable.shell.hooks[ui.Hook.ONCLICK].prettyui_control()
+    searchable._backdropRegions.right.hooks[ui.Hook.ONSCROLLWHEEL].prettyui_control()
+    expect(searchable.open, false, "scrolling backdrop strip closes searchable dropdown")
+    expect(searchable.backdrop.hidden, true, "scrolling backdrop strip hides backdrop")
+
+    searchable.root:SetPos(0, 0)
+    searchable:_LayoutDropdown()
+    expect(searchable._backdropRegions.top.hidden, true, "top strip hides when header touches top edge")
+    expect(searchable._backdropRegions.left.hidden, true, "left strip hides when header touches left edge")
+    expect(searchable._backdropRegions.bottom.hidden, false, "bottom strip stays active at top-left edge")
+    expect(searchable._backdropRegions.right.hidden, false, "right strip stays active at top-left edge")
+
+    searchable.root:SetPos(280, 270)
+    searchable:_LayoutDropdown()
+    expect(searchable._backdropRegions.top.hidden, false, "top strip stays active at bottom-right edge")
+    expect(searchable._backdropRegions.left.hidden, false, "left strip stays active at bottom-right edge")
+    expect(searchable._backdropRegions.bottom.hidden, true, "bottom strip hides when header reaches bottom edge")
+    expect(searchable._backdropRegions.right.hidden, true, "right strip hides when header reaches right edge")
+
+    local backdrop, topRegion = searchable.backdrop, searchable._backdropRegions.top
+    searchable:Destroy()
+    expect(searchable._backdropRegions, nil, "destroy clears backdrop region references")
+    expect(backdrop.destroyed, true, "destroy removes searchable backdrop container")
+    expect(topRegion.destroyed, true, "destroy removes searchable backdrop regions")
+end
+
+testSearchableBackdropCutout()
 print("ordered_combo_box_test: ok")

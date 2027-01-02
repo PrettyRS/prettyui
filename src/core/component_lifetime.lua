@@ -1,19 +1,64 @@
 -- Private native scopes. Client-retained dispatches capture entries, never scopes.
 local Lifetime = {}
 local scopes = {}
+local identities = {}
 local handles = setmetatable({}, { __mode = "k" })
 local keys = setmetatable({}, { __mode = "k" })
 local dispatchScopes = setmetatable({}, { __mode = "kv" })
 local cleanup
+local EMPTY = {}
+
+-- Most native parts have no children, hooks, or widget owners.
+local function writable(scope, field)
+    local entries = scope[field]
+    if entries == EMPTY then
+        entries = {}
+        scope[field] = entries
+    end
+    return entries
+end
 
 local function identity(component)
     local interfaceID, staticID = component.interfaceID, component.staticID
     local categoryID, dynamicID = component.categoryID, component.dynamicID
-    return interfaceID .. ":" .. staticID .. ":" .. categoryID .. ":" .. dynamicID,
-        interfaceID,
-        staticID,
-        categoryID,
-        dynamicID
+    return interfaceID, staticID, categoryID, dynamicID
+end
+
+local function identityKey(interfaceID, staticID, categoryID, dynamicID)
+    return interfaceID .. ":" .. staticID .. ":" .. categoryID .. ":" .. dynamicID
+end
+
+local function childIndex(index, idValue, create)
+    local child = index and index[idValue]
+    if not child and create then
+        child = {}
+        index[idValue] = child
+    end
+    return child
+end
+
+-- Resolve fresh native aliases without constructing a string or walking parents.
+local function identityIndex(interfaceID, staticID, categoryID, create)
+    local interface = childIndex(identities, interfaceID, create)
+    local static = childIndex(interface, staticID, create)
+    return childIndex(static, categoryID, create)
+end
+
+local function storeScope(scope)
+    scopes[scope.key] = scope
+    identityIndex(scope.interfaceID, scope.staticID, scope.categoryID, true)[scope.dynamicID] = scope
+end
+
+local function removeScope(scope)
+    if scopes[scope.key] ~= scope then return end
+    scopes[scope.key] = nil
+    local interface = identities[scope.interfaceID]
+    local static = interface[scope.staticID]
+    local category = static[scope.categoryID]
+    category[scope.dynamicID] = nil
+    if next(category) == nil then static[scope.categoryID] = nil end
+    if next(static) == nil then interface[scope.staticID] = nil end
+    if next(interface) == nil then identities[scope.interfaceID] = nil end
 end
 
 function Lifetime.cachedKey(component)
@@ -25,16 +70,19 @@ function Lifetime.key(component)
     if component == nil then return nil end
     local cached = Lifetime.cachedKey(component)
     if cached then return cached end
-    local key = identity(component)
+    local interfaceID, staticID, categoryID, dynamicID = identity(component)
+    local index = identityIndex(interfaceID, staticID, categoryID)
+    local scope = index and index[dynamicID]
+    local key = scope and scope.key or identityKey(interfaceID, staticID, categoryID, dynamicID)
     keys[component] = key
-    handles[component] = scopes[key]
+    handles[component] = scope
     return key
 end
 
 local function prune(scope)
     if not scope or scope.owned or scope.releasing or (scope.references or 0) > 0 then return end
     if scope.context or next(scope.children) or next(scope.hooks) or next(scope.owners) then return end
-    if scopes[scope.key] == scope then scopes[scope.key] = nil end
+    removeScope(scope)
     local parent = scope.parent
     scope.component = nil
     if parent then
@@ -51,15 +99,15 @@ local function newScope(component, key, interfaceID, staticID, categoryID, dynam
         categoryID = categoryID,
         dynamicID = dynamicID,
         component = component,
-        children = {},
-        hooks = {},
-        owners = {},
+        children = EMPTY,
+        hooks = EMPTY,
+        owners = EMPTY,
     }
-    scopes[key] = scope
+    storeScope(scope)
     parent = parent or component.parent
     if parent then
         scope.parent = Lifetime.scope(parent)
-        scope.parent.children[scope] = true
+        writable(scope.parent, "children")[scope] = true
     end
     handles[component] = scope
     return scope
@@ -69,14 +117,19 @@ function Lifetime.scope(component)
     if component == nil then return nil end
     local cached = handles[component]
     if cached then return cached end
-    local key, interfaceID, staticID, categoryID, dynamicID = identity(component)
-    local scope = scopes[key] or newScope(component, key, interfaceID, staticID, categoryID, dynamicID)
+    local interfaceID, staticID, categoryID, dynamicID = identity(component)
+    local index = identityIndex(interfaceID, staticID, categoryID)
+    local scope = index and index[dynamicID]
+    if not scope then
+        local key = keys[component] or identityKey(interfaceID, staticID, categoryID, dynamicID)
+        scope = newScope(component, key, interfaceID, staticID, categoryID, dynamicID)
+    end
     handles[component] = scope
     return scope
 end
 
 function Lifetime.available(scope)
-    if not scope or scope.released then return nil end
+    if not scope or scope.released or scope.stale then return nil end
     local current = scopes[scope.key]
     if current and current ~= scope then return nil end
     local interfaces = ui and ui.Interfaces
@@ -86,15 +139,15 @@ function Lifetime.available(scope)
 end
 
 local function activate(scope, component)
-    if scope.released or scope.releasing then return false end
+    if scope.released or scope.releasing or scope.stale then return false end
     local current = scopes[scope.key]
     if current and current ~= scope then return false end
     scope.component = component
-    scopes[scope.key] = scope
+    if current ~= scope then storeScope(scope) end
     local parent = scope.parent
     if parent then
         if not activate(parent, parent.component or component.parent) then return false end
-        parent.children[scope] = true
+        writable(parent, "children")[scope] = true
     end
     return true
 end
@@ -131,7 +184,7 @@ function Lifetime.subscribe(component, hook, key, callback)
     local subscriptions = scope.hooks[hook]
     if not subscriptions then
         subscriptions = {}
-        scope.hooks[hook] = subscriptions
+        writable(scope, "hooks")[hook] = subscriptions
     end
     local previous = subscriptions[key]
     if previous then previous.callback = nil end
@@ -152,14 +205,15 @@ function Lifetime.unsubscribe(component, hook, key)
     subscriptions[key] = nil
     if next(subscriptions) == nil then scope.hooks[hook] = nil end
     local current = Lifetime.available(scope)
-    if current then current:Unsubscribe(hook, key) end
+    -- Release our bookkeeping even when the client has already retired the hook.
     prune(scope)
+    if current then current:Unsubscribe(hook, key) end
 end
 
 function Lifetime.addOwner(component, record)
     local scope = Lifetime.scope(component)
     if not activate(scope, component) then return scope end
-    scope.owners[record] = true
+    writable(scope, "owners")[record] = true
     record.scope = scope
     return scope
 end
@@ -246,7 +300,7 @@ end
 
 local function clearHooks(scope, native, first)
     local hooks = scope.hooks
-    scope.hooks = {}
+    scope.hooks = EMPTY
     for hook, subscriptions in pairs(hooks) do
         for key, entry in pairs(subscriptions) do
             entry.callback = nil
@@ -256,10 +310,21 @@ local function clearHooks(scope, native, first)
     return first
 end
 
+local function invalidate(scope)
+    local subtree = {}
+    gather(scope, subtree)
+    -- Reused IDs belong to a different native tree. Destructors still need the
+    -- old ownership records, but must never resolve or reactivate these scopes.
+    for _, child in ipairs(subtree) do
+        child.stale = true
+        clearHooks(child, nil)
+    end
+end
+
 local function forget(scope)
     scope.released, scope.releasing = true, nil
-    scope.component, scope.context, scope.owners, scope.children = nil, nil, {}, {}
-    if scopes[scope.key] == scope then scopes[scope.key] = nil end
+    scope.component, scope.context, scope.owners, scope.children = nil, nil, EMPTY, EMPTY
+    removeScope(scope)
     local parent = scope.parent
     scope.parent = nil
     if parent then
@@ -272,6 +337,7 @@ local function release(scope, destroyNative, untrack)
     if scope.released or scope.releasing then return end
     scope.releasing = true
     local first = nil
+    if not destroyNative then invalidate(scope) end
     if cleanup then first = attempt(first, cleanup, scope.component) end
     -- Consumer destructors can remove scopes; snapshot only after they drain.
     local subtree = {}
@@ -291,7 +357,10 @@ local function release(scope, destroyNative, untrack)
 end
 
 function Lifetime.register(component, untrack, parent)
-    local key, interfaceID, staticID, categoryID, dynamicID = identity(component)
+    local interfaceID, staticID, categoryID, dynamicID = identity(component)
+    local index = identityIndex(interfaceID, staticID, categoryID)
+    local current = index and index[dynamicID]
+    local key = current and current.key or identityKey(interfaceID, staticID, categoryID, dynamicID)
     local previous = scopes[key]
     if previous then release(previous, false, untrack) end
     local scope = newScope(component, key, interfaceID, staticID, categoryID, dynamicID, parent)

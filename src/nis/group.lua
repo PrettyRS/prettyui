@@ -33,9 +33,10 @@ local function visible(panel, allowLocked)
         )
 end
 
-local function limits()
+local function limits(panel)
     -- Tabs use the host's bounds, not the standalone limits of their pages.
-    return 64, 21, math.huge, math.huge
+    local header = panel and panel:_HeaderHeight() or 12
+    return 64, math.max(21, header + 9), math.huge, math.huge
 end
 
 local function refreshMember(panel, group)
@@ -70,7 +71,7 @@ local function refresh(group)
 end
 
 local function setLimits(group)
-    local minWidth, minHeight, maxWidth, maxHeight = limits()
+    local minWidth, minHeight, maxWidth, maxHeight = limits(group.active or group.members[1])
     group.minWidth, group.minHeight = minWidth, minHeight
     group.maxWidth, group.maxHeight = maxWidth, maxHeight
     for _, panel in ipairs(group.members) do
@@ -84,16 +85,18 @@ local function setLimits(group)
 end
 
 local function restoreLimits(panel)
+    local minHeight = panel:_MinHeight()
+    local maxHeight = panel.maxHeight and math.max(minHeight, panel.maxHeight) or math.huge
     if panel.resize then
-        panel.resize.minWidth, panel.resize.minHeight = panel.minWidth, panel.minHeight
+        panel.resize.minWidth, panel.resize.minHeight = panel.minWidth, minHeight
         panel.resize.maxWidth = panel.maxWidth or math.huge
-        panel.resize.maxHeight = panel.maxHeight or math.huge
+        panel.resize.maxHeight = maxHeight
         panel.resize:Refresh()
     end
     if not loaded(panel) then return end
     local root = panel.root
     local width = math.max(panel.minWidth, math.min(panel.maxWidth or math.huge, root.width))
-    local height = math.max(panel.minHeight, math.min(panel.maxHeight or math.huge, root.height))
+    local height = math.max(minHeight, math.min(maxHeight, root.height))
     local x = math.max(0, math.min(root.x, panel.parent.width - width))
     local y = math.max(0, math.min(root.y, panel.parent.height - height))
     if x ~= root.x or y ~= root.y or width ~= root.width or height ~= root.height then
@@ -217,6 +220,41 @@ function NisGroup.candidate(source, x, y)
             and eligible(source, target)
         then
             best, order = target, target._nisOrder
+        end
+    end
+    return best
+end
+
+local function acceptsNative(panel, area, x, y)
+    -- An explicit drop can replace a pending restoration to a closed window.
+    if panel._nisNative or panel._nisTopLevelHidden then return false end
+    if not sameComponent(panel.parent, area) or not visible(panel) then return false end
+    local group = panel._nisGroup
+    if group and group.active ~= panel then return false end
+    local root = panel.root
+    local header = x >= root.x
+        and x < root.x + panel:_HeaderDragWidth()
+        and y >= root.y
+        and y < root.y + panel:_HeaderHeight() + 4
+    if not header and not panel._nisTabs:Contains(x, y) then return false end
+    for _, member in ipairs(group and group.members or { panel }) do
+        if
+            not availableMember(member)
+            or member.dragState
+            or member._nisTabPress
+            or member.resize and member.resize.dragState
+        then
+            return false
+        end
+    end
+    return true
+end
+
+function NisGroup.nativeTarget(area, x, y)
+    local best
+    for panel in pairs(panels) do
+        if (not best or panel._nisOrder > best._nisOrder) and acceptsNative(panel, area, x, y) then
+            best = panel
         end
     end
     return best
@@ -441,8 +479,13 @@ end
 
 function NisGroup.limits(panel)
     local group = panel._nisGroup
-    if group then return group.minWidth, group.minHeight, group.maxWidth, group.maxHeight end
-    return panel.minWidth, panel.minHeight, panel.maxWidth, panel.maxHeight
+    if group then
+        local minWidth, minHeight, maxWidth, maxHeight = limits(panel)
+        group.minWidth, group.minHeight = minWidth, minHeight
+        group.maxWidth, group.maxHeight = maxWidth, maxHeight
+        return minWidth, minHeight, maxWidth, maxHeight
+    end
+    return panel.minWidth, panel:_MinHeight(), panel.maxWidth, panel.maxHeight
 end
 
 function NisGroup.notify(panel)
@@ -513,7 +556,7 @@ function NisGroup.restore(snapshot, notifyCallbacks)
             return false
         end
     end
-    local minWidth, minHeight, maxWidth, maxHeight = limits()
+    local minWidth, minHeight, maxWidth, maxHeight = limits(snapshot.active or owner)
     local width = math.max(minWidth, math.min(maxWidth, snapshot.width))
     local height = math.max(minHeight, math.min(maxHeight, snapshot.height))
     local x = math.max(0, math.min(snapshot.x, owner.parent.width - width))

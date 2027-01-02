@@ -2,6 +2,51 @@ local Fixture = require("tests/nis_fixture")
 local nativeScene = require("tests/nis_native_fixture")
 local rect = Fixture.rect
 
+Fixture.run("lightweight RuneMetrics cannot take the panel's frame away", function(f)
+    local scene = nativeScene(f)
+    scene.notes.frame.nativeShown = false
+    local host = scene.host(343, "TELEMETRY_WINDOW", true, { 9004 })
+    host.tabs.visible = false
+    host.frame:SetSize(137, 284)
+    host.body:SetPos(4, 4)
+    host.body:SetSize(129, 276)
+    host.scroll:SetPos(0, 0)
+    host.scroll:SetSize(137, 284)
+    local background = scene.node(1477, 344, host.frame, 4, 0, 129, 280)
+    id.Component.TOPLEVEL_V2__TELEMETRY_WINDOW_BACKGROUND = (1477 << 16) | 344
+    local tile = f.component(background, "sprite", 0, 0)
+    tile.spriteID, tile.alpha = id.Sprite.RS3_CHILD_CONTENT_TILE, 0
+    local root = scene.node(1588, 0, host.body, 0, 0, 129, 276)
+    root:SetSize(0, 0, 1, 1)
+    id.Component.TELEMETRY__TELEMETRY_WINDOW_CONTENT = 1588 << 16
+
+    local panel = f:panel({ id = "metrics", x = 30, y = 450 })
+    local native = require("src/nis/native")
+    assert(not native.candidate(panel, 540, 110), "no preview over lightweight Metrics")
+    assert(not panel:DockTo(host.frame))
+    assert(not panel.surface.background.hidden and not panel.headerLeft.hidden and root.visibleGlobal)
+    tile.alpha = 1
+    assert(native.candidate(panel, 540, 110) and panel:DockTo(host.frame), "framed Metrics remains dockable")
+    panel:Destroy()
+    f:restart()
+    tile.alpha = 0
+    panel = f:panel({ id = "metrics" })
+    f:emit("Logic")
+    assert(not panel._nisNative and not panel.surface.background.hidden and not panel.headerLeft.hidden)
+    tile.alpha = 1
+    f:emit("Logic")
+    assert(panel._nisNative, "saved membership can restore once Metrics has a frame")
+    tile.alpha = 0
+    for _ = 1, 8 do
+        f:emit("Logic")
+    end
+    assert(not panel._nisNative and not panel.surface.background.hidden and not panel.headerLeft.hidden)
+    assert(root.visibleGlobal and root.y == 0, "switching to lightweight restores the native page")
+    host.scroll:SetPos(4, 4)
+    host.scroll:SetSize(129, 276)
+    assert(panel:DockTo(host.frame), "ordinary interface transparency alone does not block docking")
+end)
+
 -- One case per layout shape, not every native window using that shape.
 local hosts = {
     {

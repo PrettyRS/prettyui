@@ -12,7 +12,16 @@ function Host.new(byFrame)
     local art = Sprites.NIS_PANEL
     local positions = { "x", "y", "xParentPc", "yParentPc", "xSelfPc", "ySelfPc" }
     local sizes = { "width", "height", "widthParentPc", "heightParentPc" }
-    local specKinds = { "CONTENT", "EDIT_BLOCK", "SCROLL", "TAB_BACKGROUND", "TABS_SCROLL", "TABS" }
+    local specKinds = {
+        "CONTENT",
+        "EDIT_BLOCK",
+        "SCROLL",
+        "TAB_BACKGROUND",
+        "TABS_SCROLL",
+        "TABS",
+        "BORDER",
+        "BACKGROUND",
+    }
 
     local function identity(component)
         if not component then return nil end
@@ -67,6 +76,18 @@ function Host.new(byFrame)
 
     local function component(packed)
         return packed and ui.Interfaces:GetComponent(packed) or nil
+    end
+
+    -- The client paints the starting and final rectangles in LAYOUT_AIDS,
+    -- outside GAME_AREA. These can outlive the click on the header itself.
+    local function layoutGuide(packed)
+        local guide = component(packed)
+        if guide and guide.visibleGlobal and guide.width > 0 and guide.height > 0 then return guide end
+    end
+
+    local function layoutGuides()
+        local origin = layoutGuide(id.Component.TOPLEVEL_V2__LAYOUT_GUIDE_2)
+        return origin, origin ~= nil or layoutGuide(id.Component.TOPLEVEL_V2__LAYOUT_GUIDE) ~= nil
     end
 
     local function same(componentA, componentB)
@@ -470,6 +491,26 @@ function Host.new(byFrame)
         return content, scroll, tabs, backdrop
     end
 
+    -- Lightweight RuneMetrics keeps a live window and tab icon but paints no
+    -- frame. Its scroll layer covers the entire window, including the border.
+    local function lightweightMetrics(spec, frame, scroll)
+        if spec.name ~= "TOPLEVEL_V2__TELEMETRY_WINDOW" or not scroll then return false end
+        if scroll.x ~= 0 or scroll.y ~= 0 or scroll.width ~= frame.width or scroll.height ~= frame.height then
+            return false
+        end
+        local background = component(id.Component.TOPLEVEL_V2__TELEMETRY_WINDOW_BACKGROUND)
+        if not background or not same(background.parent, frame) then return false end
+        local transparent = false
+        background:IterateDynamicComponents(function(child)
+            if same(child.parent, background) and spriteID(child) == art.content then
+                transparent = child.alpha == 0
+                return true
+            end
+            return false
+        end)
+        return transparent
+    end
+
     local function capture(spec, area, allowHidden, reference, resident)
         local frame = component(spec.frame)
         if not frame or not same(frame.parent, area) or frame.hidden then return nil end
@@ -487,17 +528,23 @@ function Host.new(byFrame)
                 groupedStrip(tabs, content, backdrop, previous, reference, resident)
             if not backgrounds then return nil end
         else
-            if not frame.visibleGlobal then return nil end
+            if not frame.visibleGlobal or lightweightMetrics(spec, frame, scroll) then return nil end
             nativeIcon = standaloneIcon(spec, tabs, frameKey)
             if not nativeIcon then return nil end
             backgrounds, children, signature, used = {}, {}, "", WIDTH
         end
+        local border = component(spec.BORDER)
+        if border and not same(border.parent, frame) then border = nil end
+        local background = component(spec.BACKGROUND)
+        if background and not same(background.parent, frame) then background = nil end
         return {
             frame = frame,
             content = content,
             scroll = scroll,
             tabs = tabs,
             backdrop = backdrop,
+            border = border,
+            background = background,
             key = frameKey,
             owner = frame.interfaceID,
             tabControls = component(spec.TABS_SCROLL),
@@ -865,6 +912,7 @@ function Host.new(byFrame)
     return {
         identity = identity,
         component = component,
+        layoutGuides = layoutGuides,
         same = same,
         live = live,
         mapReady = mapReady,
@@ -875,6 +923,7 @@ function Host.new(byFrame)
         tabOrigin = tabOrigin,
         tabScroll = tabScroll,
         capture = capture,
+        lightweightMetrics = lightweightMetrics,
         familiarRootsFor = familiarRootsFor,
         nativeRootsFor = nativeRootsFor,
         discover = discover,

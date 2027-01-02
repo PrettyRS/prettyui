@@ -1,4 +1,5 @@
 local clamp = require("src/core/math").clamp
+local copyOptions = require("src/core/options").copy
 local hsvToRgb = require("src/core/colour").hsvToRgb
 local FancyButton = require("src/fancy_button")
 local InterfaceMouse = require("src/core/mouse")
@@ -57,16 +58,6 @@ local HUE_COLOURS = {
     0xFFFF00FF,
     0xFF0000FF,
 }
-
-local function copyOptions(options)
-    local copy = {}
-    if type(options) == "table" then
-        for key, value in pairs(options) do
-            copy[key] = value
-        end
-    end
-    return copy
-end
 
 local function normaliseColour(value)
     value = math.floor(tonumber(value) or DEFAULT_COLOUR)

@@ -8,7 +8,7 @@ local state
 local live = {}
 local restoring = false
 
-local function load()
+local function loadState()
     if state then return end
     assert(database, "NisPanel persistence requires PersistentDB")
     state = database:GetStructuredData(KEY) or { panels = {}, groups = {}, nextGroup = 0 }
@@ -81,7 +81,7 @@ function Persistence.prepare(options)
             or type(options.dockTo) == "string" and options.dockTo ~= "" and options.dockTo ~= options.id,
         "NisPanel dockTo must identify another panel"
     )
-    load()
+    loadState()
     assert(live[options.id] == nil, "NisPanel id is already in use: " .. options.id)
     local record = state.panels[options.id]
     if not record then return options end

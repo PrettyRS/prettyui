@@ -29,6 +29,8 @@ local View = require("src/nis/native_view").new(Host, {
 local Sort = require("src/nis/native_sort").new(Host, View, warn)
 local Reconcile = require("src/nis/native_reconcile").new(Host, View, Sort, byFrame, {
     sync = function(panel) return Native.sync(panel) end,
+    finishGroup = function(group) return finishGroup(group) end,
+    logicSequence = function() return Runtime.logicSequence end,
     warn = warn,
 })
 local Preview = require("src/nis/native_preview").new(Host, View, {
@@ -250,7 +252,7 @@ saveGroup = function(group)
         return
     end
     for _, member in ipairs(group.members) do
-        if member._nisNativeTransaction then return end
+        if member._nisNativeTransaction or member._nisTabPress and member._nisTabPress.savedDock then return end
     end
     local frames = {}
     for _, host in pairs(group.frames) do
@@ -712,6 +714,11 @@ local function dock(panel, target, savedFree, insertion, tracing)
             for index, member in ipairs(members) do
                 insertMember(group, member, index, insertion)
             end
+        elseif not restoring then
+            local trailing = host.grouped and #host.backgrounds or 1
+            for _, member in ipairs(members) do
+                group.bindings[member].beforeNative = trailing
+            end
         end
         stage = "runtime-start"
         Runtime.start()
@@ -719,7 +726,9 @@ local function dock(panel, target, savedFree, insertion, tracing)
             stage = "initial-align"
             align(group)
             stage = "selection"
-            assert(Native.select(panel), "native page selection failed")
+            if not (created and insertion and insertion.selectNative) then
+                assert(Native.select(panel), "native page selection failed")
+            end
             group.attaching = nil
             stage = "selected-align"
             align(group)
@@ -753,6 +762,12 @@ function Native.dock(panel, target, savedFree, insertion)
     local tracing = not restoring and Trace.enabled(panel)
     return dock(panel, target, savedFree, insertion, tracing)
 end
+
+local Drops = require("src/nis/native_drop").new(Host, Native.dock, warn)
+Native.watchDrops = Drops.watch
+Native.unwatchDrops = Drops.unwatch
+Native.dropTarget = Drops.target
+Native.dropOn = Drops.commit
 
 -- Rebind by named host identity once the native layout is available. Startup
 -- restoration is allowed while locked; explicit docking still is not.
@@ -942,6 +957,14 @@ end
 function Native.lockChanged(panel)
     local binding = panel._nisNative
     if binding then syncLock(binding.group) end
+end
+
+function Native.headerStyleChanged(panel)
+    local binding = panel._nisNative
+    if not binding then return end
+    binding.group.nextAudit = nil
+    binding.group.paintPending = true
+    Native.sync(panel)
 end
 
 function Native.select(panel)
@@ -1190,6 +1213,7 @@ local function clearMemberBindings(group, members)
 end
 
 function Native.shutdown()
+    Drops.shutdown()
     Native.clearPreview()
     for panel in pairs(pending) do
         panel._nisNativePending = nil

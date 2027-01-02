@@ -33,6 +33,8 @@ hero:
 - Added the [NisPanel](index.html#nis-panel-api) component, matching the visuals and behavior of panels in the modern interface. Set a stable `id` to persist bounds, tab groups, order, and the active tab; `dockTo` supplies a first-use docking default.
 - [Collapse buttons](index.html#collapse-button-api) now accept every `Add…` method a window has except `AddTabs`, `AddPanel` and `AddCollapseButton`.
 - Added `RefreshLayout()` to windows, simple views, panels, tab pages and collapse buttons. Call it after changing content in place, such as a label's text, to re-wrap text and re-flow the content.
+- Added `searchable = false` to ordered [combo boxes](index.html#field-controls-api) for non-editable dropdowns, where clicking anywhere on the dropdown opens the full list immediately without showing a text cursor or clearing the selected option (searchable mode stays the default).
+- Added `Close()` to ordered [combo boxes](index.html#field-controls-api) to programmatically dismiss an open dropdown.
 
 ### Changed
 - PrettyUI components are now hidden while the player is viewing the world map.
@@ -41,6 +43,8 @@ hero:
 - Titles no longer default to a single-line limit.
 - [Radio and checkbox button](index.html#selection-button-api) labels can now wrap to fit the parent's width. Set the `maxLines` option to allow it.
 - [Collapse buttons](index.html#collapse-button-api) now lay out their content like windows: controls use window spacing instead of a fixed 4 px gap, `inline` controls share a row, `marginTop` adds to the gap instead of replacing it, and destroying a control moves the ones below it up.
+- Implemented performance optimizations to reduce panel redraws and initialization times.
+- Clicking or scrolling outside an open ordered [combo box](index.html#field-controls-api), or opening another one, now automatically closes the open dropdown.
 
 
 ### Fixed
@@ -57,6 +61,12 @@ hero:
 - Fixed an issue where middle-mouse camera rotation would stop when crossing PrettyUI buffs or debuffs.
 - Fixed a crash that might occur when pressing alt after destroying a panel mounted on a parent.
 - Fixed how Text added to a [collapse button](index.html#collapse-button-api) wraps and resizes to avoid clipping.
+- Fixed an issue where stale lifetime cleanups could destroy newly created components sharing the same namespace.
+- Fixed [MiniMenu submenus](index.html#minimenu-submenu-api) misaligning when menus grow beyond a certain number of entries.
+- Fixed window overlay stacking order so the click-outside layer never covers an open dropdown list.
+- Fixed mouse-wheel scrolling over controls inside a [SimpleView](index.html#scrolling-api) (such as checkboxes, colour pickers, dropdowns, and text fields) so scrolling moves the view smoothly instead of getting blocked or zooming the camera, including for controls created directly on `view.content`.
+- Text fields and dropdowns placed in a [SimpleView](index.html#scrolling-api) now register for scroll clipping automatically, so text fields clip cleanly at the scroll edge and open dropdowns close when scrolled out of view.
+- Fixed `Sprites.CHECKBOX_BUTTON.selectedHovered` to use `id.Sprite.RS3_BTN_CHECKBOX_SMALL_3`.
 
 ### Credits
 This version of PrettyUI contains changes from multiple community developers, a big thank you to:
@@ -65,6 +75,8 @@ This version of PrettyUI contains changes from multiple community developers, a 
 - [Keensta](https://github.com/keensta)
 - [TheJoshJ](https://github.com/TheJoshJ)
 - [Stitch-P](https://github.com/Stitch-P) (testing and feedback)
+- [ash (sereselene)](https://github.com/CodeNameAshley)
+- [biosprite](https://github.com/biosprite)
 
 ## 1.3.0 2026-11-19 {#v1-3-0}
 

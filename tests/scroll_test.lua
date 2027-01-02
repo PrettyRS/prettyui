@@ -232,11 +232,56 @@ scroll:Destroy()
 expect(scroll.root, nil, "destroy releases the scroll surface")
 
 local SimpleView = require("src/simple_view")
-local simpleView = SimpleView.new(parent, { width = 120, height = 80 })
-expect(simpleView.scrollbarVisible, false, "simple views start without a scrollbar")
-simpleView:SetContentHeight(120)
-expect(simpleView.scrollbarVisible, true, "simple views expose shared overflow behavior")
-simpleView:Destroy()
+local TextField = require("src/text_field")
+local SelectionButton = require("src/selection_button")
+
+local function testSimpleViewAutoClipAndWheel()
+    local view = SimpleView.new(parent, { width = 160, height = 80 })
+    expect(view.scrollbarVisible, false, "simple views start without a scrollbar")
+    local flowField = view:AddTextField({ text = "Flow field", y = 90, height = 24 })
+    local directField = TextField.new(view.content, { text = "Direct field", y = 130, height = 24 })
+    local directCheck = SelectionButton.CheckboxButton.new(view.content, { { text = "Opt", value = "opt" } }, {
+        y = 10,
+        width = 120,
+    })
+    view:SetContentHeight(200)
+    expect(view.scrollbarVisible, true, "simple views expose shared overflow behavior")
+    expectInputClipped(flowField, true, "SimpleView AddTextField clips outside viewport")
+    expectInputClipped(directField, true, "direct TextField in SimpleView clips outside viewport")
+
+    local checkWheel = directCheck.items[1].row.subscriptions[ui.Hook.ONSCROLLWHEEL].prettyui_scroll_forward
+    expect(type(checkWheel), "function", "direct CheckboxButton in SimpleView forwards scroll wheel")
+    checkWheel(directCheck.items[1].row, 1)
+    expect(view.scrollY, 32, "direct CheckboxButton wheel scrolls SimpleView")
+
+    local fieldWheel = directField.root.subscriptions[ui.Hook.ONSCROLLWHEEL].prettyui_scroll_forward
+    expect(type(fieldWheel), "function", "direct TextField in SimpleView forwards scroll wheel")
+    fieldWheel(directField.root, 1)
+    expect(view.scrollY, 64, "direct TextField wheel scrolls SimpleView")
+
+    view:ScrollToChild(directField, 0)
+    expectInputClipped(directField, false, "direct TextField restores text when scrolled into SimpleView")
+
+    -- Simulate distinct native userdata handles referencing the same content component.
+    local contentAlias = setmetatable({
+        interfaceID = view.content.interfaceID,
+        staticID = view.content.staticID,
+        categoryID = view.content.categoryID,
+        dynamicID = view.content.dynamicID,
+    }, { __index = view.content })
+    local aliasedField = TextField.new(contentAlias, { text = "Aliased field", y = 160, height = 24 })
+    local aliasedWheel = aliasedField.root.subscriptions[ui.Hook.ONSCROLLWHEEL]
+        and aliasedField.root.subscriptions[ui.Hook.ONSCROLLWHEEL].prettyui_scroll_forward
+    expect(type(aliasedWheel), "function", "distinct native handle alias still resolves SimpleView wheel")
+    expect(aliasedField._scrollController, view, "distinct native handle alias still resolves SimpleView clip target")
+
+    aliasedField:Destroy()
+    directCheck:Destroy()
+    directField:Destroy()
+    view:Destroy()
+end
+
+testSimpleViewAutoClipAndWheel()
 
 local Window = require("src/window")
 local window = Window.new(parent, { width = 300, height = 150 })
@@ -321,6 +366,34 @@ end
 expect(fixedWindow.scrollbarVisible, false, "scrollable=false keeps a wrapper unscrolled")
 window:Destroy()
 fixedWindow:Destroy()
+
+local function testWindowOverlayOrder()
+    local Components = require("src/core/components")
+    local overlayWindow = Window.new(parent, { width = 300, height = 150 })
+    local frontOrder = {}
+    local backdrop = Components.new(ui.Layer, parent)
+    local dropdown = Components.new(ui.Layer, parent)
+    backdrop.MoveToFront = function() frontOrder[#frontOrder + 1] = "backdrop" end
+    dropdown.MoveToFront = function() frontOrder[#frontOrder + 1] = "dropdown" end
+
+    overlayWindow:_RegisterOverlay(backdrop, function() return true end, function() end)
+    overlayWindow:_RegisterOverlay(dropdown, function() return true end, function() end)
+    overlayWindow:_SyncOverlays(false)
+    expect(#frontOrder, 2, "window sync raises both visible overlays")
+    expect(frontOrder[1], "backdrop", "window sync raises first registered overlay first")
+    expect(frontOrder[2], "dropdown", "window sync raises later overlay on top")
+
+    overlayWindow:_UnregisterOverlay(backdrop)
+    expect(overlayWindow.overlays[backdrop], nil, "window unregister removes overlay entry")
+    expect(overlayWindow.overlayOrder[#overlayWindow.overlayOrder], dropdown, "window unregister keeps order")
+
+    overlayWindow:Destroy()
+    expect(#overlayWindow.overlayOrder, 0, "window destroy clears overlayOrder")
+    Components.destroy(backdrop, parent.interfaceID)
+    Components.destroy(dropdown, parent.interfaceID)
+end
+
+testWindowOverlayOrder()
 
 local Panel = require("src/panel")
 local panelTargets = {}

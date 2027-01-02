@@ -95,6 +95,7 @@ local function mountNativeHitbox()
 end
 mountNativeHitbox()
 local nativeLayer = "blocking"
+local nativeMenuLayer, nativeBuildLayer, nativeBackgroundLayer
 
 id = {
     Component = {
@@ -102,8 +103,11 @@ id = {
         TOPLEVEL_V2__GAME_AREA = 2,
         MINIMENU__PC_MOUSE_LEAVE_LAYER = 3,
         MINIMENU__MENU_BLOCKING_LAYER = 4,
+        MINIMENU__MENU_BACKGROUND_LAYER = 5,
+        MINIMENU__MENU_BUILD_LAYER = 6,
+        MINIMENU__MENU_LAYER = 7,
     },
-    Font = { NOTOSANS_BOLD_12 = 1 },
+    Font = { B12_FULL = 69, NOTOSANS_BOLD_12 = 1 },
 }
 ui = {
     AlignMode = { TOPLEFT = 1, CENTRE = 2 },
@@ -139,6 +143,9 @@ ui = {
             then
                 return nativeHitbox
             end
+            if componentID == id.Component.MINIMENU__MENU_BACKGROUND_LAYER then return nativeBackgroundLayer end
+            if componentID == id.Component.MINIMENU__MENU_BUILD_LAYER then return nativeBuildLayer end
+            if componentID == id.Component.MINIMENU__MENU_LAYER then return nativeMenuLayer end
         end,
     },
 }
@@ -158,7 +165,7 @@ local function font(characterWidth)
         end,
     }
 end
-config = { Font = { NOTOSANS_BOLD_12 = font(7), MUSEO_SANS_15PT_REGULAR = font(8) } }
+config = { Font = { B12_FULL = font(7), NOTOSANS_BOLD_12 = font(7), MUSEO_SANS_15PT_REGULAR = font(8) } }
 game = { options = { InterfaceScale = { setting = 100 } } }
 local monitorScale = 1
 local mouse = { x = 320, y = 100 }
@@ -278,7 +285,7 @@ local function hoverNativeHitbox(menu, index, x, y)
         mouseOver(
             nativeHitbox,
             root.xyGlobal.x + (x or 320) - nativeHitbox.xyGlobal.x,
-            root.xyGlobal.y + (y or 100) + 22 + (#menu.entries - index) * 15 + 7 - nativeHitbox.xyGlobal.y
+            root.xyGlobal.y + (y or 100) + 20 + (#menu.entries - index) * 16 + 8 - nativeHitbox.xyGlobal.y
         )
     end
 end
@@ -286,7 +293,7 @@ end
 local function hoverParent(menu, parent, x, y)
     for index, entry in ipairs(menu.entries) do
         if entry == parent then
-            point(x or 320, (y or 100) + 22 + (#menu.entries - index) * 15 + 7)
+            point(x or 320, (y or 100) + 20 + (#menu.entries - index) * 16 + 8)
             hoverNativeHitbox(menu, index, x, y)
             emit("Logic")
             return findOverlay(root)
@@ -783,6 +790,208 @@ openMenu(menu)
 local legacyOverlay = assert(hoverParent(menu, parent))
 expect(legacyOverlay.categoryID, nativeHitbox.categoryID, "legacy submenu retains native allocation on the same host")
 closeMenu()
+
+local function buildBankEntries()
+    local entries = { "Cancel", "Configure Menu Entries: Bank chest" }
+    for index = 1, 16 do
+        entries[#entries + 1] = "Trade with Player " .. index
+    end
+    entries[#entries + 1] = "Examine Bank chest"
+    entries[#entries + 1] = "Walk here"
+    entries[#entries + 1] = "Collect Bank chest"
+    entries[#entries + 1] = "Load Last Preset from Bank chest"
+    entries[#entries + 1] = "Use Bank chest"
+    return entries
+end
+
+local function entryIndexOf(targetMenu, targetEntry)
+    for index, entry in ipairs(targetMenu.entries) do
+        if entry == targetEntry then return index end
+    end
+end
+
+-- Tall multi-entity menus (e.g. bank chest plus nearby players) use 16 px native
+-- rows; adjacent bottom submenus stay aligned across the entire row height.
+local function testTallMultiEntityMenu()
+    local defaultParent, shiftParent
+    local bankMenu = readyMenu(function(native)
+        defaultParent = PrettyMiniMenu.AddSubmenu(
+            native,
+            "Set default click Bank chest",
+            { { label = "Default option", action = function() end } },
+            { title = "Default click for Bank chest", position = #native.entries - 1 }
+        )
+        shiftParent = PrettyMiniMenu.AddSubmenu(
+            native,
+            "Set shift + click Bank chest",
+            { { label = "Shift option", action = function() end } },
+            { title = "Shift click for Bank chest", position = #native.entries - 1 }
+        )
+    end, buildBankEntries())
+    local defaultIndex = assert(entryIndexOf(bankMenu, defaultParent))
+    local shiftIndex = assert(entryIndexOf(bankMenu, shiftParent))
+    openMenu(bankMenu, true, 240, 40)
+    local defaultRow = #bankMenu.entries - defaultIndex
+    local shiftRow = #bankMenu.entries - shiftIndex
+    for _, offset in ipairs({ 1, 8, 15 }) do
+        point(240, 40 + 20 + defaultRow * 16 + offset)
+        emit("Logic")
+        local current = assert(findOverlay(root))
+        expect(
+            rowText(rows(current)[1]),
+            "Default option",
+            "tall multi-entity menu keeps default submenu aligned at row offset " .. offset
+        )
+        expect(current.xyGlobal.y, 40 + defaultRow * 16, "tall multi-entity submenu aligns to 16 px native row top")
+    end
+    point(240, 40 + 20 + shiftRow * 16 + 1)
+    emit("Logic")
+    local shiftOverlay = assert(findOverlay(root))
+    expect(rowText(rows(shiftOverlay)[1]), "Shift option", "adjacent shift submenu opens on its own 16 px row")
+    expect(shiftOverlay.xyGlobal.y, 40 + shiftRow * 16, "adjacent shift submenu aligns to its 16 px row top")
+    local titleText
+    for _, child in ipairs(shiftOverlay.children) do
+        if child.kind == "Text" then titleText = child end
+    end
+    expect(titleText.font, id.Font.B12_FULL, "submenu title uses native B12_FULL font")
+    expect(titleText.isShadowed, true, "submenu title matches native drop shadow")
+    local firstRow = rows(shiftOverlay)[1]
+    expect(firstRow.height, 16, "submenu rows match native 16 px height")
+    expect(firstRow.children[2].font, id.Font.B12_FULL, "submenu rows use native B12_FULL font")
+    -- Wide fallback menu keeps the far-right native padding interactive (no dead zone).
+    local longestWidth = config.Font.B12_FULL:GetStringWidth("Configure Menu Entries: Bank chest")
+    local estimatedHalfWidth = math.floor((longestWidth + 20) / 2)
+    point(240 + estimatedHalfWidth - 1, 40 + 20 + defaultRow * 16 + 8)
+    emit("Logic")
+    local wideEdgeOverlay = assert(findOverlay(root))
+    expect(rowText(rows(wideEdgeOverlay)[1]), "Default option", "far-right native padding remains interactive")
+    closeMenu()
+end
+
+-- Early pointer movement before calibration still anchors the menu to the open
+-- pointer rather than the moved cursor.
+local function testUncalibratedOpenPointer()
+    local defaultParent
+    local earlyMenu = readyMenu(function(native)
+        defaultParent = PrettyMiniMenu.AddSubmenu(
+            native,
+            "Early move default",
+            { { label = "Early default", action = function() end } }
+        )
+        PrettyMiniMenu.AddSubmenu(native, "Early move shift", { { label = "Early shift", action = function() end } })
+    end, buildBankEntries())
+    local defaultIndex = assert(entryIndexOf(earlyMenu, defaultParent))
+    openMenu(earlyMenu, true, 320, 40)
+    local earlyRow = #earlyMenu.entries - defaultIndex
+    point(320, 40 + 20 + earlyRow * 16 + 8)
+    emit("Logic")
+    local earlyOverlay = assert(findOverlay(root))
+    expect(
+        rowText(rows(earlyOverlay)[1]),
+        "Early default",
+        "uncalibrated logic tick anchors native menu to openPointer"
+    )
+    expect(earlyOverlay.xyGlobal.y, 40 + earlyRow * 16, "uncalibrated logic tick preserves submenu row alignment")
+    closeMenu()
+end
+
+-- Native MINIMENU build-layer row introspection overrides static estimates when
+-- dynamic text rows are exposed (including grouped/collapsed or scrolled menus).
+local function attachDynamicIterator(layer)
+    function layer:IterateDynamicComponents(visitor)
+        local function walk(node)
+            for _, child in ipairs(node.children) do
+                if visitor(child) then return true end
+                if walk(child) then return true end
+            end
+            return false
+        end
+        walk(self)
+    end
+end
+
+local function testNativeBuildLayerRows()
+    nativeMenuLayer = component(root, "Layer", 2)
+    nativeMenuLayer:SetPos(120, 30)
+    nativeMenuLayer:SetSize(252, 130)
+    nativeBackgroundLayer = component(nativeMenuLayer, "Layer", 2)
+    nativeBackgroundLayer:SetPos(0, 0)
+    nativeBackgroundLayer:SetSize(252, 130)
+    nativeBuildLayer = component(nativeMenuLayer, "Layer", 2)
+    nativeBuildLayer:SetPos(0, 20)
+    nativeBuildLayer:SetSize(252, 110)
+    nativeBuildLayer.scrollY = 0
+    attachDynamicIterator(nativeBuildLayer)
+
+    local defaultParent, shiftParent
+    local groupedMenu = readyMenu(function(native)
+        defaultParent = PrettyMiniMenu.AddSubmenu(
+            native,
+            "Set default click Bank chest",
+            { { label = "Native default", action = function() end } },
+            { title = "Default click for Bank chest", position = #native.entries - 1 }
+        )
+        shiftParent = PrettyMiniMenu.AddSubmenu(
+            native,
+            "Set shift + click Bank chest",
+            { { label = "Native shift", action = function() end } },
+            { title = "Shift click for Bank chest", position = #native.entries - 1 }
+        )
+    end, buildBankEntries())
+
+    local renderedLabels = {
+        "Use Bank chest",
+        "Players (16) >",
+        defaultParent.overrideText,
+        shiftParent.overrideText,
+        "Configure Menu Entries: Bank chest",
+        "Cancel",
+    }
+    for rowIndex, label in ipairs(renderedLabels) do
+        local textNode = component(nativeBuildLayer, "Text", 2)
+        textNode:SetPos(3, (rowIndex - 1) * 16 + 1)
+        textNode:SetSize(246, 14)
+        textNode.content = label
+    end
+
+    openMenu(groupedMenu, true, 320, 120)
+    point(180, 82 + 15)
+    emit("Logic")
+    local nativeMatchedOverlay = assert(findOverlay(root))
+    expect(
+        rowText(rows(nativeMatchedOverlay)[1]),
+        "Native default",
+        "native build-layer rows stay aligned even when entries are grouped"
+    )
+    expect(
+        nativeMatchedOverlay.xyGlobal.x,
+        nativeBackgroundLayer.xyGlobal.x + nativeBackgroundLayer.width,
+        "native build-layer container aligns submenu flush with native menu right edge"
+    )
+    expect(nativeMatchedOverlay.xyGlobal.y, 82 - 20, "native build-layer row top aligns submenu vertically")
+
+    nativeBuildLayer.scrollY = 32
+    point(180, 82 - 32 + 6)
+    emit("Logic")
+    local scrolledMatchedOverlay = assert(findOverlay(root))
+    expect(
+        rowText(rows(scrolledMatchedOverlay)[1]),
+        "Native default",
+        "scrolled native build-layer row keeps submenu bound to the same entry"
+    )
+    expect(
+        scrolledMatchedOverlay.xyGlobal.y,
+        82 - 32 - 20,
+        "scrolled native build-layer row updates submenu vertical position"
+    )
+    closeMenu()
+    nativeMenuLayer:Destroy()
+    nativeMenuLayer, nativeBuildLayer, nativeBackgroundLayer = nil, nil, nil
+end
+
+testTallMultiEntityMenu()
+testUncalibratedOpenPointer()
+testNativeBuildLayerRows()
 
 PrettyMiniMenu.Shutdown()
 

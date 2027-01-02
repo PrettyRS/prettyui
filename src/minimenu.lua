@@ -6,11 +6,17 @@ local Components = require("src/core/components")
 local PrettyMiniMenu = {}
 
 local EVENT_ID = "prettyui_minimenu"
-local HEADER_HEIGHT = 22
-local ITEM_HEIGHT = 15
-local BOTTOM_PADDING = 7
-local TEXT_INSET = 3
-local MENU_WIDTH_PADDING = 8
+local HEADER_HEIGHT = 20
+local ITEM_HEIGHT = 16
+local BOTTOM_PADDING = 5
+local NATIVE_BOTTOM_PADDING = 2
+local MINIMUM_HEIGHT = HEADER_HEIGHT + ITEM_HEIGHT + BOTTOM_PADDING
+local MAX_NATIVE_COMPONENTS = 512
+local MAX_NATIVE_SCAN_ATTEMPTS = 2
+local MAX_ROW_GAP_PAD = 2
+local TEXT_INSET = 4
+local MENU_WIDTH_PADDING = 10
+local NATIVE_WIDTH_PADDING = 20
 local BORDER_SIZE = 2
 local TITLE_CORNER_WIDTH = 3
 local SIDE_WIDTH = 3
@@ -24,7 +30,7 @@ local TEXT_COLOUR = 0xDBCBA6FF
 local HOVER_TEXT_COLOUR = 0xEEE5C6FF
 local BACKGROUND_COLOUR = 0x1D1D1DFF
 local HOVER_COLOUR = 0x3D3D3DFF
-local MENU_FONT = id.Font.NOTOSANS_BOLD_12
+local MENU_FONT = id.Font.B12_FULL or id.Font.NOTOSANS_BOLD_12
 local NOOP = function() end
 
 local started = false
@@ -61,12 +67,18 @@ local function measureWithFont(value, font, fallbackCharacterWidth)
     return #plainText(text) * fallbackCharacterWidth
 end
 
+local function menuFontConfig()
+    local fonts = config and config.Font
+    if fonts == nil then return nil end
+    return fonts.B12_FULL or fonts.NOTOSANS_BOLD_12 or fonts.MUSEO_SANS_15PT_REGULAR
+end
+
 local function measureMenuText(value)
-    return measureWithFont(value, config.Font.NOTOSANS_BOLD_12, 7)
+    return measureWithFont(value, menuFontConfig(), 7)
 end
 
 local function measureNativeText(value)
-    return measureWithFont(value, config.Font.MUSEO_SANS_15PT_REGULAR, 7)
+    return measureWithFont(value, menuFontConfig(), 7)
 end
 
 local function entryText(entry)
@@ -309,15 +321,15 @@ local function mountOverlay(menuOverlay, state)
     local frameEdges = frame(root, width, height)
 
     local title = Components.new(ui.Text, root)
-    title:SetPos(TEXT_INSET, 0)
-    title:SetSize(width - TEXT_INSET * 2, TITLEBAR_HEIGHT)
+    title:SetPos(TEXT_INSET, 1)
+    title:SetSize(width - TEXT_INSET * 2, TITLEBAR_HEIGHT - 1)
     title.content = tostring(registration.title or "Choose Option")
     title.font = MENU_FONT
     title.rgba = TITLE_COLOUR
     title.alignHorizontal = ui.AlignMode.TOPLEFT
     title.alignVertical = ui.AlignMode.CENTRE
     title.maxLines = 1
-    title.isShadowed = false
+    title.isShadowed = true
     title.clickthrough = true
 
     for rowIndex = 1, menuOverlay.visibleRows do
@@ -392,19 +404,19 @@ local function mountOverlay(menuOverlay, state)
     root:MoveToFront()
 end
 
-local function createOverlay(registration, parentRow)
+local function createOverlay(registration, parentRowTop, menuLeft, menuWidth)
     destroyOverlay()
 
     local state = activeMenu
     local width = math.min(submenuWidth(registration), state.viewportWidth)
     local maximumRows = math.max(1, math.floor((state.viewportHeight - HEADER_HEIGHT - BOTTOM_PADDING) / ITEM_HEIGHT))
     local visibleRows = math.min(#registration.children, maximumRows)
-    local height = math.max(46, HEADER_HEIGHT + visibleRows * ITEM_HEIGHT + BOTTOM_PADDING)
+    local height = math.max(MINIMUM_HEIGHT, HEADER_HEIGHT + visibleRows * ITEM_HEIGHT + BOTTOM_PADDING)
 
-    local rightX = state.rootX + state.rootWidth
-    local leftX = state.rootX - width
+    local rightX = menuLeft + menuWidth
+    local leftX = menuLeft - width
     local rightSpace = state.viewportWidth - rightX
-    local leftSpace = state.rootX
+    local leftSpace = menuLeft
     local x
     if rightSpace >= width then
         x = rightX
@@ -416,10 +428,10 @@ local function createOverlay(registration, parentRow)
         x = clamp(leftX, 0, state.viewportWidth - width)
     end
 
-    local parentRowTop = state.rootY + HEADER_HEIGHT + parentRow * ITEM_HEIGHT
     local y = clamp(parentRowTop - HEADER_HEIGHT, 0, state.viewportHeight - height)
     local menuOverlay = {
         registration = registration,
+        parentRowTop = parentRowTop,
         x = x,
         y = y,
         width = width,
@@ -441,18 +453,192 @@ local function createOverlay(registration, parentRow)
 end
 
 -- MiniMenuOpened exposes entries, not a stable native menu rectangle. Match the
--- native font, chrome metrics and mouse-centred placement; the custom rows use
--- their own font. Native entry order is reversed when mapping displayed rows.
+-- native B12_FULL font, 20 px titlebar, 16 px row pitch and mouse-centred
+-- placement when native row components are unavailable. Native entry order is
+-- reversed when mapping displayed rows.
 local function menuDimensions(entries, viewportHeight)
     local width = measureNativeText("Choose Option")
     for _, entry in ipairs(entries) do
         width = math.max(width, measureNativeText(entryText(entry)))
     end
-    width = math.max(MINIMUM_WIDTH, math.ceil(width) + MENU_WIDTH_PADDING)
-    local maximumRows = math.max(1, math.floor((viewportHeight - HEADER_HEIGHT - BOTTOM_PADDING) / ITEM_HEIGHT))
+    width = math.max(MINIMUM_WIDTH, math.ceil(width) + NATIVE_WIDTH_PADDING)
+    local maximumRows = math.max(1, math.floor((viewportHeight - HEADER_HEIGHT - NATIVE_BOTTOM_PADDING) / ITEM_HEIGHT))
     local visibleRows = math.min(#entries, maximumRows)
-    local height = math.max(46, HEADER_HEIGHT + visibleRows * ITEM_HEIGHT + BOTTOM_PADDING)
+    local height = math.max(
+        HEADER_HEIGHT + ITEM_HEIGHT + NATIVE_BOTTOM_PADDING,
+        HEADER_HEIGHT + visibleRows * ITEM_HEIGHT + NATIVE_BOTTOM_PADDING
+    )
     return width, height, visibleRows
+end
+
+local function isVisibleComponent(component)
+    if component == nil then return false end
+    if component.hidden == true then return false end
+    if component.visible == false then return false end
+    return component.visibleGlobal ~= false
+end
+
+local function ancestorScrollY(component, stopAt)
+    if component == nil or component == stopAt then return 0 end
+    local total = 0
+    local cursor = component.parent
+    local steps = 0
+    while cursor ~= nil and steps < 8 do
+        if type(cursor.scrollY) == "number" then total = total + cursor.scrollY end
+        if cursor == stopAt then break end
+        cursor = cursor.parent
+        steps = steps + 1
+    end
+    return total
+end
+
+local function rowVisualComponent(child, layer)
+    local parent = child.parent
+    if parent == nil or parent == layer then return child end
+    if parent.xyGlobal == nil then return child end
+    if parent.height < child.height or parent.height > child.height + 8 then return child end
+    if parent.width < child.width then return child end
+    return parent
+end
+
+local function componentBounds(component, origin, scrollRoot)
+    if component == nil or component.xyGlobal == nil then return nil end
+    local width = component.width
+    local height = component.height
+    if type(width) ~= "number" or type(height) ~= "number" then return nil end
+    if width <= 0 or height <= 0 then return nil end
+    local scrollY = scrollRoot ~= nil and ancestorScrollY(component, scrollRoot) or 0
+    return component.xyGlobal.x - origin.x, component.xyGlobal.y - scrollY - origin.y, width, height
+end
+
+local function readSafeBounds(component, origin, scrollRoot)
+    local ok, left, top, width, height = pcall(componentBounds, component, origin, scrollRoot)
+    if not ok then return nil end
+    return left, top, width, height
+end
+
+local function pickMenuContainer(layer, state, origin, minLeft, maxRight)
+    local candidates = {
+        nativeComponent(id.Component.MINIMENU__MENU_BACKGROUND_LAYER),
+        nativeComponent(id.Component.MINIMENU__MENU_LAYER),
+        layer,
+    }
+    local best, bestWidth
+    for _, candidate in ipairs(candidates) do
+        local left, _, width, height = readSafeBounds(candidate, origin, nil)
+        if
+            left ~= nil
+            and isVisibleComponent(candidate)
+            and not (width >= state.viewportWidth and height >= state.viewportHeight)
+            and height <= state.viewportHeight
+            and left <= minLeft + 4
+            and left + width >= maxRight - 4
+        then
+            if best == nil or width < bestWidth then
+                best, bestWidth = candidate, width
+            end
+        end
+    end
+    return best
+end
+
+local function applyRowGapPadding(allRows, matchedByComponent)
+    table.sort(allRows, function(a, b) return a.top < b.top end)
+    for index, row in ipairs(allRows) do
+        local matched = matchedByComponent[row.component]
+        if matched ~= nil then
+            local previous = allRows[index - 1]
+            local nextRow = allRows[index + 1]
+            local topGap = previous and (row.top - (previous.top + previous.height)) or 0
+            local bottomGap = nextRow and (nextRow.top - (row.top + row.height)) or 0
+            matched.padTop = (topGap > 0 and topGap <= MAX_ROW_GAP_PAD * 2) and math.floor(topGap / 2) or 0
+            matched.padBottom = (bottomGap > 0 and bottomGap <= MAX_ROW_GAP_PAD * 2) and math.ceil(bottomGap / 2) or 0
+        end
+    end
+end
+
+local function collectLayerTextRow(child, layer, state, origin, scan)
+    if not isVisibleComponent(child) then return end
+    if type(child.content) ~= "string" or child.content == "" then return end
+    local key = textKey(child.content)
+    if key == "" then return end
+
+    local rowComponent = rowVisualComponent(child, layer)
+    local left, top, width, height = componentBounds(rowComponent, origin, layer)
+    if left == nil then return end
+
+    if state.entryKeys[key] then scan.knownCount = scan.knownCount + 1 end
+    scan.allRows[#scan.allRows + 1] = { component = rowComponent, top = top, height = height }
+    scan.minLeft = math.min(scan.minLeft, left)
+    scan.maxRight = math.max(scan.maxRight, left + width)
+
+    local registration = state.registrationsByKey[key]
+    if registration == nil then return end
+    if scan.matched[key] ~= nil then
+        scan.matched[key] = false
+        scan.ambiguous = true
+        return
+    end
+    local entry = { registration = registration, component = rowComponent, padTop = 0, padBottom = 0 }
+    scan.matched[key] = entry
+    scan.matchedByComponent[rowComponent] = entry
+    scan.parentRows[#scan.parentRows + 1] = entry
+end
+
+local function scanLayerRows(layer, state, origin)
+    if layer == nil or type(layer.IterateDynamicComponents) ~= "function" then return nil end
+    local scan = {
+        allRows = {},
+        matched = {},
+        matchedByComponent = {},
+        parentRows = {},
+        knownCount = 0,
+        ambiguous = false,
+        minLeft = math.huge,
+        maxRight = -math.huge,
+    }
+    local visited = 0
+    local ok = pcall(layer.IterateDynamicComponents, layer, function(child)
+        visited = visited + 1
+        if visited > MAX_NATIVE_COMPONENTS then return true end
+        pcall(collectLayerTextRow, child, layer, state, origin, scan)
+        return false
+    end)
+    if not ok or scan.ambiguous then return nil end
+    if #scan.parentRows == 0 and scan.knownCount < 2 then return nil end
+    applyRowGapPadding(scan.allRows, scan.matchedByComponent)
+    local container = pickMenuContainer(layer, state, origin, scan.minLeft, scan.maxRight)
+    return { layer = layer, container = container, rows = scan.parentRows }
+end
+
+local function discoverNativeLayout(state, origin)
+    if state.nativeLayout ~= nil then return state.nativeLayout or nil end
+    if state.hasAmbiguousRegistration or next(state.registrationsByKey) == nil then
+        state.nativeLayout = false
+        return nil
+    end
+
+    local layers = {
+        nativeComponent(id.Component.MINIMENU__MENU_BUILD_LAYER),
+        nativeComponent(id.Component.MINIMENU__MENU_LAYER),
+    }
+    local hasIterable = false
+    for _, layer in ipairs(layers) do
+        if layer ~= nil and type(layer.IterateDynamicComponents) == "function" then
+            hasIterable = true
+            local layout = scanLayerRows(layer, state, origin)
+            if layout ~= nil then
+                state.nativeLayout = layout
+                return layout
+            end
+        end
+    end
+
+    state.nativeScanAttempts = state.nativeScanAttempts + 1
+    if not hasIterable or state.nativeScanAttempts >= MAX_NATIVE_SCAN_ATTEMPTS then
+        state.nativeLayout = false
+    end
+    return nil
 end
 
 local function placeNativeMenu(state, mouse)
@@ -477,15 +663,14 @@ local function calibratePointer(state, component, x, y)
     return true
 end
 
-local function onOpened(event)
-    local byEntry, byText = parentsByEntry, parentsByText
-    reset()
-    local entries = event.miniMenu.entries
+local function indexRegistrations(entries, byEntry, byText)
     local registrations = {}
     local fallbackIndices = {}
+    local entryKeys = {}
     for index, entry in ipairs(entries) do
         registrations[index] = byEntry[entry]
         local key = textKey(entryText(entry))
+        if key ~= "" then entryKeys[key] = true end
         if byText[key] ~= nil then
             fallbackIndices[key] = fallbackIndices[key] == nil and index or false
         end
@@ -494,6 +679,24 @@ local function onOpened(event)
     for key, index in pairs(fallbackIndices) do
         if index then registrations[index] = registrations[index] or byText[key] end
     end
+    local registrationsByKey = {}
+    local hasAmbiguous = false
+    for index, registration in pairs(registrations) do
+        local key = textKey(entryText(entries[index]))
+        if key ~= "" and fallbackIndices[key] == index then
+            registrationsByKey[key] = registration
+        else
+            hasAmbiguous = true
+        end
+    end
+    return registrations, registrationsByKey, entryKeys, hasAmbiguous
+end
+
+local function onOpened(event)
+    local byEntry, byText = parentsByEntry, parentsByText
+    reset()
+    local entries = event.miniMenu.entries
+    local registrations, registrationsByKey, entryKeys, hasAmbiguous = indexRegistrations(entries, byEntry, byText)
     if next(registrations) == nil then return end
 
     local parent = ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__ROOT)
@@ -511,6 +714,11 @@ local function onOpened(event)
         interfaceID = parent.interfaceID,
         entryCount = #entries,
         registrations = registrations,
+        registrationsByKey = registrationsByKey,
+        entryKeys = entryKeys,
+        hasAmbiguousRegistration = hasAmbiguous,
+        nativeLayout = nil,
+        nativeScanAttempts = 0,
         viewportWidth = parent.width,
         viewportHeight = parent.height,
         rootWidth = width,
@@ -536,6 +744,74 @@ local function inside(x, y, left, top, width, height)
     return x >= left and x < left + width and y >= top and y < top + height
 end
 
+local function nativeMenuBounds(layout, state, origin)
+    if layout.container ~= nil then
+        local left, top, width, height = readSafeBounds(layout.container, origin, nil)
+        if left ~= nil and isVisibleComponent(layout.container) then
+            return left, top, width, height
+        end
+    end
+    return state.rootX, state.rootY, state.rootWidth, state.rootHeight
+end
+
+local function layerClipRange(layer, state, origin)
+    local _, top, _, height = readSafeBounds(layer, origin, nil)
+    if top == nil or height >= state.viewportHeight then return nil, nil end
+    return top, top + height
+end
+
+local function readRowState(component, origin, scrollRoot)
+    if component == nil or component.xyGlobal == nil then return "stale" end
+    if not isVisibleComponent(component) then return "hidden" end
+    local _, top, _, height = componentBounds(component, origin, scrollRoot)
+    if top == nil then return "hidden" end
+    return "ok", top, height
+end
+
+local function matchNativeParentRow(layout, state, origin, y)
+    local clipTop, clipBottom = layerClipRange(layout.layer, state, origin)
+    for _, row in ipairs(layout.rows) do
+        local ok, status, top, height = pcall(readRowState, row.component, origin, layout.layer)
+        if not ok or status == "stale" then return nil, nil, true end
+        if status == "ok" then
+            local hitTop = top - row.padTop
+            local hitBottom = top + height + row.padBottom
+            if clipTop ~= nil then
+                hitTop = math.max(hitTop, clipTop)
+                hitBottom = math.min(hitBottom, clipBottom)
+            end
+            if hitBottom > hitTop and y >= hitTop and y < hitBottom then
+                return row.registration, top - row.padTop, false
+            end
+        end
+    end
+    return nil, nil, false
+end
+
+local function updateNativeHover(layout, state, origin, x, y)
+    local menuLeft, menuTop, menuWidth, menuHeight = nativeMenuBounds(layout, state, origin)
+    local insideNative = inside(x, y, menuLeft, menuTop, menuWidth, menuHeight)
+    local insideSubmenu = overlay ~= nil and inside(x, y, overlay.x, overlay.y, overlay.width, overlay.height)
+    if overlay ~= nil and not insideNative and not insideSubmenu then
+        destroyOverlay()
+        return true
+    end
+    if insideSubmenu or not insideNative then return true end
+
+    local registration, rowTop, stale = matchNativeParentRow(layout, state, origin, y)
+    if stale then
+        state.nativeLayout = nil
+        state.nativeScanAttempts = 0
+        return false
+    end
+    if registration == nil then
+        destroyOverlay()
+    elseif overlay == nil or overlay.registration ~= registration or overlay.parentRowTop ~= rowTop then
+        createOverlay(registration, rowTop, menuLeft, menuWidth)
+    end
+    return true
+end
+
 local function onLogic()
     local state = activeMenu
     if state == nil then return end
@@ -549,11 +825,16 @@ local function onLogic()
     if state.rootX == nil then
         -- Some client builds may not dispatch mouse hooks on this native layer.
         -- Keep the previous positioning behavior until calibration arrives.
-        placeNativeMenu(state, mouse)
+        local openMouse = state.openPointer and InterfaceMouse.FromRawPosition(state.openPointer) or mouse
+        placeNativeMenu(state, openMouse)
     end
     local origin = state.parent.xyGlobal or { x = 0, y = 0 }
     local x = mouse.x - origin.x
     local y = mouse.y - origin.y
+
+    local nativeLayout = discoverNativeLayout(state, origin)
+    if nativeLayout ~= nil and updateNativeHover(nativeLayout, state, origin, x, y) then return end
+
     local insideNative = inside(x, y, state.rootX, state.rootY, state.rootWidth, state.rootHeight)
     local insideSubmenu = overlay ~= nil and inside(x, y, overlay.x, overlay.y, overlay.width, overlay.height)
     if overlay ~= nil and not insideNative and not insideSubmenu then
@@ -575,7 +856,8 @@ local function onLogic()
     if registration == nil then
         destroyOverlay()
     elseif overlay == nil or overlay.registration ~= registration then
-        createOverlay(registration, row)
+        local rowTop = state.rootY + HEADER_HEIGHT + row * ITEM_HEIGHT
+        createOverlay(registration, rowTop, state.rootX, state.rootWidth)
     end
 end
 

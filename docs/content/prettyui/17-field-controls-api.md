@@ -88,11 +88,14 @@ local filters = window:AddList({
 : An array of labels or **{ label, id }** records. IDs must be unique.
 
 Ordered combo boxes
-: Give an entry an integer **order** to use the searchable ordered combo box.
+: Give an entry an integer **order** to use the ordered combo box.
   Entries with **order** appear first, sorted by order and then label; entries
   without **order** follow alphabetically. Supply ordered entries at construction.
-  An open dropdown closes when its field is partially or fully clipped by a
-  scrolling container. Scrolling the field back into view does not reopen it.
+  Pass **searchable = false** for a non-editable dropdown where clicking anywhere
+  on the header opens the full list without clearing the selected label.
+  Clicking or scrolling outside an open dropdown, opening another ordered combo
+  box, or clipping its field in a scrolling container closes it. Scrolling the
+  field back into view does not reopen it.
 
 `selectedID`
 : Selects the initial combo-box entry.
@@ -112,7 +115,7 @@ Callbacks
 
 Methods
 : Use **Select**, **SetSelected**, **SetScrollPosition**, **SetEntries**,
-  **Clear**, and **SetDisabled** to update controls.
+  **Clear**, **Close**, and **SetDisabled** to update controls.
 
 {{% /api-card %}}
 
