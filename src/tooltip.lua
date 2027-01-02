@@ -43,6 +43,10 @@ local function enclosingContext(scope)
     return nil
 end
 
+local function resolveContext(collection)
+    return collection ~= nil and enclosingContext(Lifetime.scope(collection)) or nil
+end
+
 local function ownershipContext(scope)
     local context = enclosingContext(scope)
     if context then return context end
@@ -505,7 +509,7 @@ local function buildTooltip(target, parent, value, hoverHandlers)
     self.followCursor = hoverHandlers and hoverHandlers.followCursor == true
     self.width = width
     self.height = height
-    self.context = options.parent == nil and contextFor(parent) or nil
+    self.context = options.parent == nil and resolveContext(parent) or nil
     self.parent = options.parent or (self.context and self.context.parent) or parent
     self.interfaceID = self.parent.interfaceID
     self.targetScope = Lifetime.scope(target)
@@ -530,7 +534,7 @@ end
 function Tooltip.attach(target, parent, value, hoverHandlers)
     if value == nil then return nil end
     local options = normalize(value)
-    local context = options.parent == nil and contextFor(parent) or nil
+    local context = options.parent == nil and resolveContext(parent) or nil
     local attachmentParent = options.parent or (context and context.parent) or parent
     return Components.withBatch(
         attachmentParent,
@@ -540,11 +544,30 @@ function Tooltip.attach(target, parent, value, hoverHandlers)
     )
 end
 
+local function contextPosition(context, target, targetScope)
+    local scope = targetScope and targetScope.parent
+    if not scope or scope == context.scope then return context.position(target) end
+    local offsetX, offsetY = target.x or 0, target.y or 0
+    while scope.parent and scope.parent ~= context.scope do
+        local layer = Lifetime.available(scope)
+        if layer then
+            offsetX = offsetX + (layer.x or 0)
+            offsetY = offsetY + (layer.y or 0)
+        end
+        scope = scope.parent
+    end
+    if scope.parent ~= context.scope then return context.position(target) end
+    local top = Lifetime.available(scope)
+    if not top then return target.x or 0, target.y or 0 end
+    local x, y = context.position(top)
+    return x + offsetX, y + offsetY
+end
+
 local function placementAnchor(self)
     local targetX = self.target.x or 0
     local targetY = self.target.y or 0
     if self.context and self.context.active then
-        targetX, targetY = self.context.position(self.target)
+        targetX, targetY = contextPosition(self.context, self.target, self.targetScope)
     end
     local targetWidth = self.target.width or 0
     local targetHeight = self.target.height or 0

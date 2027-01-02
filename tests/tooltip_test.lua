@@ -388,6 +388,61 @@ expect(tooltipBuilt, false, "late tooltip decoration failure propagates")
 expect(partialTooltipRoot.destroyed, true, "failed lazy construction batch destroys its initial category-zero host")
 
 failingTooltip:Destroy()
+
+-- Mock UI: tooltips inside plain nested ui.Layer containers inherit the nearest enclosing context.
+local mockWindowContent = component(parent)
+mockWindowContent.width, mockWindowContent.height = 300, 400
+Tooltip.registerContext(
+    mockWindowContent,
+    parent,
+    function(child)
+        return 100 + (child.x or 0), 40 + (child.y or 0)
+    end
+)
+
+-- 1) Short title-bar layer (no context registered) with a right-side icon button.
+local titleBarLayer = component(mockWindowContent)
+titleBarLayer.x, titleBarLayer.y, titleBarLayer.width, titleBarLayer.height = 0, 0, 300, 27
+local eyeButton = component(titleBarLayer)
+eyeButton.x, eyeButton.y, eyeButton.width, eyeButton.height = 240, 5, 16, 16
+local stepTip = Tooltip.attach(eyeButton, titleBarLayer, "Show current step")
+expect(stepTip.parent, parent, "nested layer tooltip mounts on the enclosing context overlay")
+stepTip:Show()
+expect(stepTip._parts.root.x, 362, "nested layer tooltip accumulates window and button x")
+expect(stepTip._parts.root.y, 45, "nested layer tooltip accumulates window and button y")
+Tooltip.hideContextTooltips(mockWindowContent)
+expect(stepTip._parts, nil, "hiding the enclosing context releases nested layer tooltips")
+
+-- 2) Multi-level plain layers inside a scrolled view track scroll offsets automatically.
+local mockScrollY = 0
+local mockScrollContent = component(mockWindowContent)
+local mockScrollContext = Tooltip.registerContext(
+    mockScrollContent,
+    parent,
+    function(child)
+        return 120 + (child.x or 0), 80 + (child.y or 0) - mockScrollY
+    end,
+    Tooltip.getContext(mockWindowContent)
+)
+local resultsLayer = component(mockScrollContent)
+resultsLayer.x, resultsLayer.y, resultsLayer.width, resultsLayer.height = 12, 30, 260, 200
+local rowLayer = component(resultsLayer)
+rowLayer.x, rowLayer.y, rowLayer.width, rowLayer.height = 4, 50, 260, 48
+local itemSlot = component(rowLayer)
+itemSlot.x, itemSlot.y, itemSlot.width, itemSlot.height = 0, 2, 40, 40
+local itemTip = Tooltip.attach(itemSlot, rowLayer, "Abyssal whip")
+expect(itemTip.parent, parent, "deeply nested layer tooltip mounts on the scrolled context overlay")
+itemTip:Show()
+expect(itemTip._parts.root.x, 182, "deeply nested layer tooltip sums all ancestor x offsets")
+expect(itemTip._parts.root.y, 162, "deeply nested layer tooltip sums all ancestor y offsets")
+mockScrollY = 25
+itemTip:Show()
+expect(itemTip._parts.root.y, 137, "deeply nested layer tooltip follows scroll changes")
+Tooltip.unregisterContext(mockScrollContent)
+expect(itemTip.root, nil, "unregistering the enclosing context destroys nested layer tooltips")
+Tooltip.unregisterContext(mockWindowContent)
+assert(mockScrollContext ~= nil)
+
 local deadOwner = {}
 local deadTarget = component()
 Tooltip.bind(deadOwner, deadTarget, parent, "Logout")
