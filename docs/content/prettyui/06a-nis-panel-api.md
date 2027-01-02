@@ -7,7 +7,7 @@ weight: 6
 
 ## NisPanel {#nis-panel-api}
 
-A draggable, resizable panel that mimicks the behavior of and interacts seamlessly with the native modern UI.
+A draggable, resizable panel that mimics the behavior of and interacts seamlessly with the native modern UI.
 NisPanels behave independent of the native UI if the user is in Classic UI mode.
 
 ```lua
